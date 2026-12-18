@@ -2,6 +2,13 @@
 
 ## 未发布（2026-12-18）
 
+### 自动 Sherlock 公开账号检索
+
+- 新增 `app/sherlock_lookup.py` 与 `sherlock-project` 依赖：首次打开一个白名单私聊会话时，后台按会话显示名运行一次 Sherlock，结果以可点击链接显示在悬浮窗中，群聊自动跳过。
+- 每个会话只自动检索一次：结果、错误和时间保存到 `config.json` 的 `sherlock_lookups`，再次打开只显示已有结果；设置页新增自动检索开关（`sherlock_auto`）。
+- 检索只提交会话显示名，不发送聊天正文；不自动打开链接、不操作微信。仍在白名单会话打开时触发一次网络请求，显示名可能不是对方真实账号，结果可能有误报。
+- 新增解析、触发去重、持久化与界面展示测试。
+
 ### 只读 WeFlow 与无鼠标模式
 
 - **移除截图、OCR、鼠标/键盘模拟与窗口激活**：删除 `app.capture`、`app.ocr`、`app.ocr_windows`、`app.fill`、`app.history_reader`、`app.debugwin`、`app.chatapps`、`app.media` 及旧探针/预览工具；不再随应用安装 RapidOCR、onnxruntime、windows-capture、winsdk。

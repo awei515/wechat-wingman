@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """浅色置顶回复助手：只读 WeFlow、按需生成建议，不自动操作微信。"""
+import html
 import os
 import sys
 import threading
@@ -223,7 +224,8 @@ class _ReplyCard(_Surface):
 class Overlay:
     def __init__(self, on_target_change=None, result_of=None, on_toggle_debug=None, app_key_of=None,
                  on_processing_change=None, on_logging_change=None, known_chats_of=None,
-                 on_delete_local=None, on_generate=None, on_start_chat=None, on_clear_all=None):
+                 on_delete_local=None, on_generate=None, on_start_chat=None, on_clear_all=None,
+                 on_chat_opened=None):
         """result_of(会话名) → 那个会话上次的结果或 None；切着看别的会话时用它把旧结果放回来。
         on_target_change(会话名, 人名) → 用户在群里挑了回复对象。
         on_toggle_debug(开不开) → 开关调试视图那个独立窗口。"""
@@ -241,6 +243,8 @@ class Overlay:
         self.on_clear_all = on_clear_all
         self.on_generate = on_generate
         self.on_start_chat = on_start_chat
+        self.on_chat_opened = on_chat_opened
+        self._sherlock = {}
         self._resize_ready = False
         self._resize_timer = QTimer(self.win if hasattr(self, "win") else self.app)
         self._radar_busy = False
@@ -558,6 +562,13 @@ class Overlay:
         self.readState = _label("WeFlow 只读读取 · 不截图、不保存本地副本", 11, _MUTED)
         self.readState.setWordWrap(True)
         body.addWidget(self.readState)
+        self.sherlockNote = _label("", 11, _MUTED)
+        self.sherlockNote.setWordWrap(True)
+        self.sherlockNote.setOpenExternalLinks(True)
+        self.sherlockNote.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        self.sherlockNote.setAccessibleName("Sherlock 公开账号检索结果")
+        self.sherlockNote.hide()
+        body.addWidget(self.sherlockNote)
         self.targetRow = QWidget()  # 只有开了「群聊指定回复对象」且这个会话是群聊才露出来
         target_row = QHBoxLayout(self.targetRow)
         target_row.setContentsMargins(0, 0, 0, 0)
@@ -766,6 +777,18 @@ class Overlay:
         box.addLayout(update_row)
         box.addWidget(self._hint(
             "只向 GitHub 查最新版本号，不发送任何数据。国内访问 GitHub 慢的话关掉也行。"
+        ))
+        sherlock_row = QHBoxLayout()
+        sherlock_row.addWidget(_label("打开会话时自动检索公开账号（Sherlock）", 13), 1)
+        self.sherlockSwitch = SwitchButton()
+        self.sherlockSwitch.setOnText("开")
+        self.sherlockSwitch.setOffText("关")
+        self.sherlockSwitch.setAccessibleName("打开会话时自动检索公开账号")
+        sherlock_row.addWidget(self.sherlockSwitch)
+        box.addLayout(sherlock_row)
+        box.addWidget(self._hint(
+            "每个白名单会话只按显示名检索一次，已检索过的不会重复；群聊会跳过。"
+            "检索会把该显示名发送给 Sherlock 访问的公开站点，结果可能有误报，请自行核对。"
         ))
         debug_row = QHBoxLayout()
         debug_row.addWidget(_label("调试视图", 13), 1)
@@ -1706,6 +1729,7 @@ class Overlay:
         self.thinkingSwitch.setChecked(settings.thinking())
         self.ignoredChatsEdit.setPlainText("\n".join(settings.ignored_chats("wechat")))
         self.updateSwitch.setChecked(settings.check_update())
+        self.sherlockSwitch.setChecked(settings.sherlock_auto())
         self.set_debug_switch(settings.debug_view())  # 屏蔽信号地拨，别在加载时开关一遍窗口
         self._load_logging_settings()
         self._sync_model_fields()  # 上面屏蔽了信号，这里补一次
@@ -1784,6 +1808,7 @@ class Overlay:
                           style_text=self.styleEdit.toPlainText().strip(),
                           thinking_on=self.thinkingSwitch.isChecked(),
                           check_update_on=self.updateSwitch.isChecked(),
+                          sherlock_auto_on=self.sherlockSwitch.isChecked(),
                           auto_switch_on=False,
                           ignored_chats_value=self.ignoredChatsEdit.toPlainText().splitlines())
         except Exception:
@@ -2335,6 +2360,69 @@ class Overlay:
         self._refresh_memory_reminder()
         self.show_cached(self.result_of(title) if self.result_of else None)
         self._refresh_reply_action()
+        self._show_sherlock(title)
+
+    def _show_sherlock(self, title):
+        """会话第一次被打开时通知主进程开始检索；已查过的直接显示。"""
+        state = self._sherlock.get(title)
+        if title and state is None and self.on_chat_opened:
+            try:
+                state = self.on_chat_opened(title)
+            except Exception:
+                log_event("sherlock.trigger_failed", level="warning", exc_info=True)
+                state = {"status": "error", "username": title, "error": "检索启动失败"}
+            if state is not None:
+                self._sherlock[title] = state
+        self._render_sherlock()
+
+    def ensure_sherlock(self):
+        """会话列表/群聊信息到位后补一次触发；已经查过的不会重复。"""
+        if self._shown:
+            self._show_sherlock(self._shown)
+
+    def set_sherlock(self, title, state):
+        """主进程线程完成/失败后回填；只重绘当前会话。"""
+        if not title:
+            return
+        self._sherlock[title] = state if state is not None else {}
+        if title == self._shown:
+            self._render_sherlock()
+
+    def _render_sherlock(self):
+        title = self._shown
+        state = self._sherlock.get(title)
+        if not title or not state:
+            self.sherlockNote.hide()
+            return
+        status = state.get("status")
+        username = str(state.get("username") or title)
+        safe_user = html.escape(username, quote=True)
+        if status == "searching":
+            text = f"正在用 Sherlock 自动检索公开账号「{safe_user}」…（本会话只检索一次）"
+        elif status == "error":
+            error = html.escape(str(state.get("error") or "未知错误")[:300], quote=True)
+            text = f"Sherlock 自动检索失败：{error}（本会话不会自动重试）"
+        else:
+            results = state.get("results") or []
+            when = html.escape(str(state.get("at") or ""), quote=True)
+            if results:
+                lines = []
+                for item in results[:8]:
+                    site = html.escape(str(item.get("site") or ""), quote=True)
+                    url = html.escape(str(item.get("url") or ""), quote=True)
+                    lines.append(f'• {site}：<a href="{url}">{url}</a>')
+                more = f"<br>… 另有 {len(results) - 8} 个结果，已在配置中保存。" if len(results) > 8 else ""
+                text = (f"Sherlock 按显示名「{safe_user}」找到 {len(results)} 个公开账号线索"
+                        f"（可能误报，请点开核对）：<br>" + "<br>".join(lines) + more)
+            else:
+                text = f"Sherlock 按显示名「{safe_user}」检索完成：未发现公开账号线索。"
+            if when:
+                text += f'<br><span style="color:{_MUTED}">检索于 {when} · 已检索过的会话不会自动重复</span>'
+        self.sherlockNote.setText(text)
+        self.sherlockNote.setToolTip(
+            "Sherlock 只按会话显示名查询公开站点；显示名不一定等于对方的社交账号，结果也可能有误报。"
+        )
+        self.sherlockNote.show()
 
     def _refresh_memory_reminder(self):
         app_key = self.app_key_of()

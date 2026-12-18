@@ -10,10 +10,12 @@ import multiprocessing
 import os
 import queue
 import threading
+import time
 import traceback
 from collections import deque
 
 from app import settings, update, wechat_data, worker
+from app import sherlock_lookup
 from app.message_store import align_messages
 from app.overlay import Overlay
 from app.version import VERSION
@@ -30,6 +32,7 @@ state = {"chat": "", "busy": False, "rerun": None, "analysis_task": None}
 results = queue.Queue()
 retry_notices = queue.Queue()
 update_result = queue.Queue()
+sherlock_results = queue.Queue()
 sessions = {}
 logging_queue = None
 logging_control = None
@@ -39,6 +42,9 @@ stop_reader = None
 ov = None
 _reader_was_error = False
 _overlay_titles = []
+_sherlock_running = set()
+_sherlock_gate = threading.Semaphore(1)
+_sessions_loaded = False
 
 
 def chat_of(title):
@@ -582,7 +588,8 @@ def on_chat_data(title, data):
 
 
 def on_sessions(items):
-    global sessions
+    global sessions, _sessions_loaded
+    _sessions_loaded = True
     sessions = {}
     titles = []
     for item in items or []:
@@ -599,6 +606,8 @@ def on_sessions(items):
         for title, item in sessions.items():
             if title and title not in chats:
                 chat_of(title)
+        if hasattr(ov, "ensure_sherlock"):
+            ov.ensure_sherlock()
 
 
 def drain_reader():
@@ -630,6 +639,71 @@ def drain_reader():
                 _reader_was_error = False
         elif kind in ("reader_stopped", "dead") and ov is not None:
             ov.set_status("WeFlow 只读读取已停止", "warning")
+
+
+def _sherlock_bg(title):
+    """后台线程：只跑 Sherlock，不直接碰 Qt 或配置文件。"""
+    with _sherlock_gate:
+        try:
+            found = sherlock_lookup.lookup(title)
+            record = {
+                "status": "done",
+                "username": title,
+                "results": found,
+                "at": time.strftime("%Y-%m-%d %H:%M"),
+            }
+        except Exception as exc:
+            message = redact_text(str(exc) or exc.__class__.__name__)[:300]
+            log_event("sherlock.failed", level="warning", chat=title, error=message)
+            record = {
+                "status": "error",
+                "username": title,
+                "error": message,
+                "at": time.strftime("%Y-%m-%d %H:%M"),
+            }
+        sherlock_results.put((title, record))
+
+
+def on_chat_opened(title):
+    """UI 首次打开白名单会话时调用；同一个会话只自动检索一次。"""
+    title = settings.normalize_chat_title(title or "")
+    if not title:
+        return None
+    if chat_is_ignored(title) or not chat_in_whitelist(title):
+        return None
+    existing = settings.sherlock_lookup_for(title, "wechat")
+    if existing:
+        return existing
+    if not settings.sherlock_auto():
+        return None
+    if not _sessions_loaded:
+        return None
+    item = sessions.get(title) or {}
+    username = str(item.get("username") or "")
+    if item.get("kind") == "group" or username.endswith("@chatroom"):
+        return None
+    if title in _sherlock_running:
+        return {"status": "searching", "username": title}
+    _sherlock_running.add(title)
+    threading.Thread(target=_sherlock_bg, args=(title,), daemon=True,
+                     name="sherlock-lookup").start()
+    return {"status": "searching", "username": title}
+
+
+def drain_sherlock():
+    """主线程消费后台结果：落盘一次，并刷新对应会话。"""
+    while True:
+        try:
+            title, record = sherlock_results.get_nowait()
+        except queue.Empty:
+            return
+        _sherlock_running.discard(title)
+        try:
+            settings.set_sherlock_lookup(title, record, "wechat")
+        except Exception:
+            log_event("sherlock.persist_failed", level="warning", chat=title, exc_info=True)
+        if ov is not None:
+            ov.set_sherlock(title, record)
 
 
 def drain():
@@ -678,6 +752,7 @@ def drain():
 def tick():
     try:
         drain_reader()
+        drain_sherlock()
         drain()
         while True:
             try:
@@ -727,7 +802,8 @@ if __name__ == "__main__":
                  known_chats_of=known_wechat_chats,
                  on_delete_local=delete_local_chat,
                  on_generate=manual_reply, on_start_chat=start_chat,
-                 on_clear_all=clear_all_local_history)
+                 on_clear_all=clear_all_local_history,
+                 on_chat_opened=on_chat_opened)
     sync_overlay_chats()
     if settings.analysis_enabled() and not settings.models_ready():
         ov.set_status("请先在设置中补全当前判断策略和起草模型配置；只读读取不受影响", "warning")

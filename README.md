@@ -15,6 +15,7 @@
 - **关系与关键信息**：每个会话单独设置目标关系；年龄、生日、所在地、职业等关键信息可从聊天中保守提取，也可手动修改。关键信息属于配置，不是聊天数据库。
 - **朋友圈与互动信号**：通过 WeFlow 读取缓存朋友圈，结合回复速度、主动发起、提问比例、消息长度等给出参考性互动信号和 1–100 分。这是规则提示，不是“好感度真相”。
 - **自我蒸馏**：从你在白名单会话里的发言提炼说话风格卡，让建议更接近你自己的口吻；可重新生成或手动修改。
+- **自动 Sherlock 公开账号检索**：打开一个白名单会话时，按会话显示名自动运行一次 [Sherlock](https://github.com/sherlock-project/sherlock)，结果会留在会话里，之后不重复检索；群聊跳过，可在设置中关闭。显示名不一定等于对方真实社交账号，结果可能有误报，请只用于公开信息核对。
 - **窗口管理**：可调整大小、置顶开关、紧凑模式；关闭悬浮窗不会影响微信使用。
 - **清理旧版缓存**：保留“删除本机记录 / 清空全部本地聊天记录”按钮，仅用于清理旧版本可能遗留的 `messages.sqlite3`，不会碰微信、WeFlow 或当前设置。
 
@@ -22,7 +23,7 @@
 
 1. 打开微信并登录，启动 WeChat Wingman。应用启动后不会点击或切换微信。
 2. 在悬浮窗里打开 **分析白名单**，勾选你允许读取的会话，保存。
-3. 在悬浮窗的会话列表里选择要分析的会话（与微信当前显示哪个聊天无关）。
+3. 在悬浮窗的会话列表里选择要分析的会话（与微信当前显示哪个聊天无关）。首次打开白名单会话时，如果未关闭 Sherlock 开关，应用会在后台按该显示名检索一次公开账号；检索过的会话不会再次自动检索。
 4. 需要回复时点 **回复**；想主动开场时点 **发起聊天**。建议生成后自行复制发送。
 5. 如需完整历史、朋友圈或互动信号，请确认 WeFlow CLI 已安装并完成初始化；否则相关读取会失败并显示错误。
 
@@ -32,6 +33,7 @@
 - 不自动发送消息，也不提供自动回复开关。
 - 不直接把消息写回微信，不修改微信数据库，不操作语音、转账、红包、好友或群聊管理。
 - 不导入或导出聊天记录文件；WeFlow 的数据库和密钥由 WeFlow 自己管理。
+- 不自动打开 Sherlock 搜到的链接，不把聊天正文发送给 Sherlock，也不会用检索结果自动切换或操作微信。
 
 ## 前置条件
 
@@ -164,7 +166,7 @@ install-autostart.ps1      注册登录自启动
 - **方法与技能参考**：[goutoujunshi](https://github.com/shengjidaguai-china/goutoujunshi)、[goutoujunshi-chat](https://github.com/shengjidaguai-china/goutoujunshi-chat)、[ChatLab](https://github.com/ChatLab/ChatLab)、[relationship-candlestick-lab](https://github.com/ZhenyuanPAN822/relationship-candlestick-lab)
 - **只读数据与运行依赖**：[weflow-cli](https://github.com/zhuobichen/weflow-cli)、[WeFlow](https://github.com/hicccc77/WeFlow)
 - **早期调研（未直接集成）**：[WeChat-ClaudeCode-MCP](https://github.com/SsssssSynqa/WeChat-ClaudeCode-MCP)、[wxauto](https://github.com/cluic/wxauto)
-- **OSINT / 公开信息检索调研（未集成）**：[sherlock-project/sherlock](https://github.com/sherlock-project/sherlock)（跨站用户名检索工具；仅作调研参考，不提供自动查人或身份关联功能）
+- **公开账号检索依赖**：[sherlock-project/sherlock](https://github.com/sherlock-project/sherlock)（跨站用户名检索工具；通过 `requirements.txt` 安装，仅在打开白名单会话时按显示名检索一次公开站点，结果仅供参考）
 
 > 说明：`LACERBA/local-ai-chat` 是历史署名上游，目前公开访问返回 404；其可公开访问的 Jev Windows 分支见上方 `LACERBA/jev-chat-windows-hzh-20260928`。
 

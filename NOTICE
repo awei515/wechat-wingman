@@ -38,7 +38,7 @@ https://github.com/jev-chat/jev-chat-windows
 - Relationship Candlestick Lab：https://github.com/ZhenyuanPAN822/relationship-candlestick-lab （关系趋势可视化的可选方法参考）
 - WeChat-ClaudeCode-MCP：https://github.com/SsssssSynqa/WeChat-ClaudeCode-MCP （早期只读接口调研，未直接集成代码）
 - wxauto：https://github.com/cluic/wxauto （早期 Windows 自动化方案调研；因需要窗口/输入自动化而未采用）
-- Sherlock：https://github.com/sherlock-project/sherlock （MIT；跨站用户名检索工具，仅作为公开信息检索与隐私边界调研参考，未集成代码或功能）
+- Sherlock：https://github.com/sherlock-project/sherlock （MIT；通过 pip 安装的公开账号检索依赖；仅在用户打开白名单会话时按显示名检索一次公开站点，结果可能误报）
 
 完整清单与用途见仓库根目录的 `REFERENCES.md`。
 

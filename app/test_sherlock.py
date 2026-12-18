@@ -1,0 +1,232 @@
+import json
+import os
+import queue
+import subprocess
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import main as app_main
+from app import settings, sherlock_lookup
+from app.overlay import Overlay
+
+
+class _Label:
+    def __init__(self):
+        self.text = ""
+        self.visible = True
+        self.tooltip = ""
+
+    def setText(self, text):
+        self.text = text
+
+    def show(self):
+        self.visible = True
+
+    def hide(self):
+        self.visible = False
+
+    def setToolTip(self, text):
+        self.tooltip = text
+
+
+class SherlockParserTests(unittest.TestCase):
+    def test_parse_found_ignores_noise_and_deduplicates(self):
+        stdout = (
+            "[*] Checking username alice on:\n"
+            "[+] GitHub: https://github.com/alice\n"
+            "\x1b[1m[+] GitHub: https://github.com/alice\x1b[0m\n"
+            "[+] Reddit: https://www.reddit.com/user/alice\n"
+            "[-] Twitter: :(\n"
+            "[*] Search completed with 2 results\n"
+        )
+        self.assertEqual(sherlock_lookup.parse_found(stdout), [
+            {"site": "GitHub", "url": "https://github.com/alice"},
+            {"site": "Reddit", "url": "https://www.reddit.com/user/alice"},
+        ])
+
+    def test_lookup_passes_username_and_requires_completion_marker(self):
+        completed = subprocess.CompletedProcess(
+            [], 0, stdout="[+] GitHub: https://github.com/alice\n[*] Search completed with 1 results\n",
+            stderr="")
+        with patch.object(sherlock_lookup, "_command_prefix", return_value=["sherlock"]), \
+                patch.object(sherlock_lookup.subprocess, "run", return_value=completed) as run:
+            found = sherlock_lookup.lookup("alice")
+        self.assertEqual(found, [{"site": "GitHub", "url": "https://github.com/alice"}])
+        command = run.call_args.args[0]
+        self.assertEqual(command[:2], ["sherlock", "--print-found"])
+        self.assertIn("--no-color", command)
+        self.assertEqual(command[-1], "alice")
+        self.assertEqual(command[command.index("--timeout") + 1], "5")
+
+    def test_lookup_raises_when_sherlock_did_not_finish(self):
+        completed = subprocess.CompletedProcess([], 1, stdout="", stderr="network is unreachable")
+        with patch.object(sherlock_lookup, "_command_prefix", return_value=["sherlock"]), \
+                patch.object(sherlock_lookup.subprocess, "run", return_value=completed):
+            with self.assertRaisesRegex(RuntimeError, "network is unreachable"):
+                sherlock_lookup.lookup("alice")
+
+    def test_lookup_rejects_blank_name_and_timeout(self):
+        with self.assertRaises(ValueError):
+            sherlock_lookup.lookup("  ")
+        with patch.object(sherlock_lookup, "_command_prefix", return_value=["sherlock"]), \
+                patch.object(sherlock_lookup.subprocess, "run",
+                             side_effect=subprocess.TimeoutExpired(["sherlock"], 1)):
+            with self.assertRaises(TimeoutError):
+                sherlock_lookup.lookup("alice", overall_timeout=1)
+
+
+class SherlockSettingsTests(unittest.TestCase):
+    def test_lookup_is_saved_per_chat_and_can_be_updated_or_cleared(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config_path = os.path.join(folder, "config.json")
+            with open(config_path, "w", encoding="utf-8") as handle:
+                json.dump({}, handle)
+            with patch.object(settings, "_CONFIG", config_path), \
+                    patch.object(settings, "_read_env", return_value=""), \
+                    patch.object(settings, "_get_key", return_value=""), \
+                    patch.object(settings, "_set_key"), \
+                    patch.object(settings, "_notify_env"):
+                self.assertTrue(settings.sherlock_auto())
+                self.assertIsNone(settings.sherlock_lookup_for("Alice"))
+                record = {"status": "done", "username": "Alice", "results": []}
+                settings.set_sherlock_lookup("Alice", record)
+                self.assertEqual(settings.sherlock_lookup_for("Alice"), record)
+                self.assertEqual(settings.sherlock_lookup_for("Bob"), None)
+                settings.save(sherlock_auto_on=False)
+                self.assertFalse(settings.sherlock_auto())
+                self.assertEqual(settings.sherlock_lookup_for("Alice"), record)
+                settings.set_sherlock_lookup("Alice", {})
+                self.assertIsNone(settings.sherlock_lookup_for("Alice"))
+
+
+class SherlockMainTests(unittest.TestCase):
+    def setUp(self):
+        self.patches = [
+            patch.object(app_main.settings, "sherlock_auto", return_value=True),
+            patch.object(app_main.settings, "auto_reply_enabled", return_value=True),
+            patch.object(app_main.settings, "is_ignored_chat", return_value=False),
+            patch.object(app_main.settings, "normalize_chat_title", side_effect=lambda value: value.strip()),
+        ]
+        for patcher in self.patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        app_main.sessions = {"Alice": {"username": "wxid_alice", "kind": "private"}}
+        app_main.sessions["Group"] = {"username": "123@chatroom", "kind": "group"}
+        app_main._sherlock_running = set()
+        app_main._sessions_loaded = True
+        self.started = []
+        self.addCleanup(setattr, app_main, "_sessions_loaded", False)
+
+    def _thread_class(self):
+        class FakeThread:
+            def __init__(self, *args, **kwargs):
+                self.kwargs = kwargs
+                self.started = False
+
+            def start(self):
+                self.started = True
+                self_test.started.append(self)
+
+        self_test = self
+        return FakeThread
+
+    def test_opening_a_chat_triggers_one_background_lookup(self):
+        with patch.object(app_main.settings, "sherlock_lookup_for", return_value=None), \
+                patch.object(app_main.threading, "Thread", self._thread_class()):
+            first = app_main.on_chat_opened("Alice")
+            second = app_main.on_chat_opened("Alice")
+        self.assertEqual(first, {"status": "searching", "username": "Alice"})
+        self.assertEqual(second, first)
+        self.assertEqual(len(self.started), 1)
+        self.assertTrue(self.started[0].started)
+        self.assertEqual(self.started[0].kwargs.get("target"), app_main._sherlock_bg)
+        self.assertIn("Alice", app_main._sherlock_running)
+
+    def test_saved_result_is_returned_without_searching_again(self):
+        saved = {"status": "done", "username": "Alice", "results": [{"site": "GitHub", "url": "https://github.com/alice"}]}
+        with patch.object(app_main.settings, "sherlock_lookup_for", return_value=saved), \
+                patch.object(app_main.threading, "Thread", self._thread_class()):
+            self.assertEqual(app_main.on_chat_opened("Alice"), saved)
+        self.assertEqual(self.started, [])
+
+    def test_groups_and_disabled_search_are_skipped(self):
+        with patch.object(app_main.settings, "sherlock_lookup_for", return_value=None):
+            self.assertIsNone(app_main.on_chat_opened("Group"))
+            with patch.object(app_main.settings, "sherlock_auto", return_value=False):
+                self.assertIsNone(app_main.on_chat_opened("Alice"))
+
+    def test_saved_result_still_shows_when_auto_search_is_off(self):
+        existing = {"status": "done", "username": "Alice", "results": []}
+        with patch.object(app_main.settings, "sherlock_lookup_for", return_value=existing), \
+                patch.object(app_main.settings, "sherlock_auto", return_value=False):
+            self.assertEqual(app_main.on_chat_opened("Alice"), existing)
+
+    def test_waits_for_session_metadata_before_starting(self):
+        app_main._sessions_loaded = False
+        app_main.ov = SimpleNamespace(ensure_sherlock=lambda: None)
+        self.addCleanup(setattr, app_main, "ov", None)
+        with patch.object(app_main.settings, "sherlock_lookup_for", return_value=None), \
+                patch.object(app_main.threading, "Thread", self._thread_class()):
+            self.assertIsNone(app_main.on_chat_opened("Alice"))
+        self.assertEqual(self.started, [])
+        self.assertFalse(app_main._sessions_loaded)
+
+    def test_completed_result_is_persisted_and_pushed_to_overlay(self):
+        calls = []
+
+        class FakeOverlay:
+            def set_sherlock(self, title, record):
+                calls.append((title, record))
+
+        app_main.ov = FakeOverlay()
+        self.addCleanup(setattr, app_main, "ov", None)
+        app_main._sherlock_running = {"Alice"}
+        app_main.sherlock_results.put(("Alice", {"status": "done", "results": []}))
+        with patch.object(app_main.settings, "set_sherlock_lookup") as save:
+            app_main.drain_sherlock()
+        save.assert_called_once_with("Alice", {"status": "done", "results": []}, "wechat")
+        self.assertEqual(calls, [("Alice", {"status": "done", "results": []})])
+        self.assertNotIn("Alice", app_main._sherlock_running)
+
+
+class SherlockOverlayTests(unittest.TestCase):
+    def _overlay(self):
+        fake = SimpleNamespace(
+            _shown="Alice", _sherlock={}, sherlockNote=_Label(),
+            on_chat_opened=lambda title: {"status": "searching", "username": title},
+        )
+        fake._render_sherlock = lambda: Overlay._render_sherlock(fake)
+        return fake
+
+    def test_opening_once_then_rendering_results_with_escaped_links(self):
+        fake = self._overlay()
+        Overlay._show_sherlock(fake, "Alice")
+        self.assertIn("正在用 Sherlock", fake.sherlockNote.text)
+        fake.on_chat_opened = lambda title: self.fail("must not trigger a second time")
+        Overlay._show_sherlock(fake, "Alice")
+        fake._sherlock["Alice"] = {
+            "status": "done", "username": "Alice<script>",
+            "results": [{"site": "GitHub", "url": "https://github.com/a?x=1&y=2"}],
+            "at": "2026-12-18 18:00",
+        }
+        fake._render_sherlock()
+        self.assertIn("Alice&lt;script&gt;", fake.sherlockNote.text)
+        self.assertIn("https://github.com/a?x=1&amp;y=2", fake.sherlockNote.text)
+        self.assertIn("可能误报", fake.sherlockNote.text)
+        self.assertTrue(fake.sherlockNote.visible)
+
+    def test_error_and_empty_results_are_visible(self):
+        fake = self._overlay()
+        fake._sherlock["Alice"] = {"status": "error", "username": "Alice", "error": "network down"}
+        fake._render_sherlock()
+        self.assertIn("network down", fake.sherlockNote.text)
+        self.assertIn("不会自动重试", fake.sherlockNote.text)
+        fake._sherlock["Alice"] = {"status": "done", "username": "Alice", "results": []}
+        fake._render_sherlock()
+        self.assertIn("未发现公开账号线索", fake.sherlockNote.text)
+
+
+if __name__ == "__main__":
+    unittest.main()

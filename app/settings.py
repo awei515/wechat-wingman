@@ -202,6 +202,45 @@ def key_info_gaps(title: str, app_key: str | None = None) -> list[str]:
     info = key_info_for(title, app_key)
     return [label for field, label in (("age", "年龄"), ("birthday", "生日")) if not info[field]]
 
+def sherlock_auto() -> bool:
+    """打开会话时是否自动做一次 Sherlock 公开账号检索；默认开启。"""
+    return bool(_read("sherlock_auto", True))
+
+
+def sherlock_lookup_for(title: str, app_key: str | None = None) -> dict | None:
+    """某个会话已经留存的那次 Sherlock 结果；没有就返回 None。"""
+    name = normalize_chat_title(title or "")
+    if not name:
+        return None
+    configs = _read("sherlock_lookups", {})
+    if not isinstance(configs, dict):
+        return None
+    app_key = (app_key or "wechat").strip().lower()
+    key = _auto_reply_key(name, app_key)
+    value = configs.get(key)
+    if value is None and app_key == "wechat":
+        value = configs.get(name)
+    return dict(value) if isinstance(value, dict) else None
+
+
+def set_sherlock_lookup(title: str, record: dict, app_key: str | None = None) -> None:
+    """保存一个会话的 Sherlock 结果，使它以后不会再被自动检索。"""
+    name = normalize_chat_title(title or "")
+    if not name:
+        return
+    configs = _read("sherlock_lookups", {})
+    configs = dict(configs) if isinstance(configs, dict) else {}
+    app_key = (app_key or "wechat").strip().lower()
+    key = _auto_reply_key(name, app_key)
+    if app_key == "wechat":
+        configs.pop(name, None)
+    if record:
+        configs[key] = dict(record)
+    else:
+        configs.pop(key, None)
+    save(sherlock_lookup_value=configs)
+
+
 def window_size() -> tuple[int, int]:
     """上次拖动保存的助手窗口尺寸；缺失/脏数据回 0，由界面使用默认尺寸。"""
     def one(name):
@@ -625,6 +664,8 @@ def save(relationship_text: str | None = None, context_n: int | None = None, *,
          vision_model_text: str | None = None, vision_base_url_text: str | None = None,
          relationships_value: dict | None = None, key_info_value: dict | None = None,
          target_relationships_value: dict | None = None,
+         sherlock_auto_on: bool | None = None,
+         sherlock_lookup_value: dict | None = None,
          window_width_value: int | None = None, window_height_value: int | None = None) -> None:
     """每个参数为空/None = 保留当前值。密钥只写进程环境 + HKCU\\Environment。"""
     jev = jev_provider_text if jev_provider_text in JEV_PROVIDERS else jev_provider()
@@ -699,6 +740,9 @@ def save(relationship_text: str | None = None, context_n: int | None = None, *,
         "auto_reply_permissions": (_read("auto_reply_permissions", {}) if auto_reply_permissions_value is None
                                   else auto_reply_permissions_value),
         "key_info": key_info if key_info_value is None else dict(key_info_value),
+        "sherlock_auto": flag(sherlock_auto_on, sherlock_auto),
+        "sherlock_lookups": (dict(_read("sherlock_lookups", {}))
+                             if sherlock_lookup_value is None else dict(sherlock_lookup_value)),
         "window_width": int(_read("window_width", 0) or 0) if window_width_value is None else max(320, min(1600, int(window_width_value))),
         "window_height": int(_read("window_height", 0) or 0) if window_height_value is None else max(400, min(1600, int(window_height_value))),
     }

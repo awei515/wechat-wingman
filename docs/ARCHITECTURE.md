@@ -25,6 +25,7 @@ WeFlow CLI（只读）→ app/worker.py（数据子进程）→ main.py（控制
   - 用户选择悬浮窗里的会话时只改变界面视角，不激活或切换微信。
   - 「回复」「发起聊天」由用户显式点击触发；结果只显示在界面上，由用户复制，不自动填入微信。
   - 长上下文分析通过 `full_history` 调用 WeFlow 完整历史，并用 `app.message_store.align_messages` 对齐去重。
+- **Sherlock 自动检索**：`Overlay._switch_to` 在用户界面切换到某个会话时调用 `on_chat_opened(title)`；主进程检查白名单、自动检索开关和会话是否为群聊，确认该会话没有保存过结果后，用后台线程调用 `app.sherlock_lookup.lookup(title)`。结果通过线程安全队列回到 `tick`，写入 `config.json` 的 `sherlock_lookups` 并刷新 `Overlay`。同一会话同时只运行一次，已有结果不会重跑。该线程不操作微信、不移动鼠标、不打开浏览器。
 - **悬浮窗 `app/overlay.py`**：Qt 界面、会话列表、白名单、设置、回复卡片、关系雷达。它不依赖已删除的 capture/fill/ocr 模块。
 - **模型调用 `core/`**：提示词组装、Jev 判断、候选起草、排序、关系信号和关键信息提取、自我蒸馏。模型密钥优先读取环境变量。
 
@@ -44,6 +45,6 @@ WeFlow CLI（只读）→ app/worker.py（数据子进程）→ main.py（控制
 
 ## 依赖边界
 
-- 运行依赖：PySide6-Fluent-Widgets、pillow 和模型 SDK（openai、typesafe-sdk、anthropic、google-genai）。
+- 运行依赖：PySide6-Fluent-Widgets、pillow、sherlock-project 和模型 SDK（openai、typesafe-sdk、anthropic、google-genai）。
 - 外部依赖：用户自行安装的 WeFlow CLI（不随项目分发）。
 - 已移除：RapidOCR、onnxruntime、windows-capture、winsdk、app.capture、app.ocr、app.fill、app.media、app.history_reader、app.debugwin、app.chatapps 及鼠标/窗口探针。
