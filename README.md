@@ -1,6 +1,6 @@
 # WeChat Wingman
 
-**聊天数据只读的微信聊天副驾。** 它通过本机 [WeFlow CLI](https://github.com/zhuobichen/weflow-cli) 读取你指定的会话，给出有依据的回复建议和关系参考，**不截图、不 OCR、不移动鼠标、不切换微信窗口、不自动发送消息**；只有你点「填入」时，才会把手动选中的候选写进微信当前会话的输入框，由你检查后发送。
+**聊天数据只读的微信聊天副驾。** 它通过本机 [WeFlow CLI](https://github.com/zhuobichen/weflow-cli) 读取你指定的会话，给出有依据的回复建议和关系参考，**不截图、不 OCR、不移动鼠标、不切换微信窗口、不自动发送消息**；只读跟随你当前在微信里打开的白名单会话，并只切换悬浮窗自己的显示内容；只有你点「填入」时，才会把手动选中的候选写进微信当前会话的输入框，由你检查后发送。
 
 [![tests](https://github.com/awei515/wechat-wingman/actions/workflows/tests.yml/badge.svg)](https://github.com/awei515/wechat-wingman/actions/workflows/tests.yml)
 
@@ -11,11 +11,11 @@
 - **WeFlow 只读读取**：从本机 WeFlow CLI 读取会话列表和聊天记录，不再依赖屏幕截图或微信窗口是否可见。
 - **只分析白名单**：只有加入白名单的会话才会被读取、分析或发送给模型；其他会话直接跳过。
 - **手动生成建议**：在悬浮窗里选择白名单会话，按需点「回复」或「发起聊天」。生成 3 条候选回复并排序；你可以复制，或在微信当前打开同一会话时点「填入」写进输入框，再自行检查发送。
-- **不抢鼠标、不切会话**：不激活窗口、不点击、不滚动、不按键、不抢占鼠标；你在微信里看哪个会话，助手都不会跟随或切换。只有点「填入」时才用 Windows UI Automation 写入微信当前输入框，且不会发送。
+- **不抢鼠标、不操作微信**：不激活窗口、不点击、不滚动、不按键、不抢占鼠标；应用只读当前聊天输入框的会话标题，让悬浮窗的查看对象跟随到对应白名单会话，不会切换你在微信里看到的会话。只有点「填入」时才用 Windows UI Automation 写入微信当前输入框，且不会发送。
 - **关系与关键信息**：每个会话单独设置目标关系；年龄、生日、所在地、职业等关键信息可从聊天中保守提取，也可手动修改。关键信息属于配置，不是聊天数据库。
 - **朋友圈与互动信号**：通过 WeFlow 读取缓存朋友圈，结合回复速度、主动发起、提问比例、消息长度等给出参考性互动信号和 1–100 分。这是规则提示，不是“好感度真相”。
 - **自我蒸馏**：从你在白名单会话里的发言提炼说话风格卡，让建议更接近你自己的口吻；可重新生成或手动修改。
-- **自动 Sherlock 公开账号检索**：打开一个白名单会话时，按会话显示名自动运行一次 [Sherlock](https://github.com/sherlock-project/sherlock)，结果会留在会话里，之后不重复检索；群聊跳过，可在设置中关闭。显示名不一定等于对方真实社交账号，结果可能有误报，请只用于公开信息核对。
+- **自动 Sherlock 公开账号检索**：应用通过 WeFlow 联系人库只读解析当前会话的微信昵称和微信号（不使用备注），首次打开一个白名单私聊时，自动用这些信息各运行一次 [Sherlock](https://github.com/sherlock-project/sherlock)，合并去重并标明来源；结果以可点击链接显示，留在会话里，之后不重复检索。找不到可用昵称或微信号时跳过，不退回显示名；旧版按显示名保存的结果会重新检索一次。群聊跳过，可在设置中关闭。结果可能有误报，请只用于公开信息核对。
 - **窗口管理**：可调整大小、置顶开关、紧凑模式；关闭悬浮窗不会影响微信使用。
 - **清理旧版缓存**：保留“删除本机记录 / 清空全部本地聊天记录”按钮，仅用于清理旧版本可能遗留的 `messages.sqlite3`，不会碰微信、WeFlow 或当前设置。
 
@@ -23,17 +23,17 @@
 
 1. 打开微信并登录，启动 WeChat Wingman。应用启动后不会点击或切换微信。
 2. 在悬浮窗里打开 **分析白名单**，勾选你允许读取的会话，保存。
-3. 在悬浮窗的会话列表里选择要分析的会话（与微信当前显示哪个聊天无关）。首次打开白名单会话时，如果未关闭 Sherlock 开关，应用会在后台按该显示名检索一次公开账号；检索过的会话不会再次自动检索。
+3. 在悬浮窗的会话列表里选择要分析的会话；应用也会只读发现你在微信里当前打开的白名单会话，并只切换悬浮窗的查看对象。首次打开一个尚未检索过的白名单私聊时，如果未关闭 Sherlock 开关，应用会在后台按 WeFlow 联系人库中的微信昵称/微信号检索公开账号；检索过的会话不会再次自动检索。
 4. 需要回复时点 **回复**；想主动开场时点 **发起聊天**。建议生成后可以复制；把微信切到对应会话后点 **填入**，候选会追加到当前输入框，检查后再发送。
 5. 如需完整历史、朋友圈或互动信号，请确认 WeFlow CLI 已安装并完成初始化；否则相关读取会失败并显示错误。
 
 ### 不会做的事
 
-- 不截屏、不做 OCR、不读取剪贴板、不模拟鼠标键盘、不自动切换会话。
+- 不截屏、不做 OCR、不读取剪贴板、不模拟鼠标键盘、不自动切换会话；除只读当前会话标题和点击「填入」时读取输入框草稿外，不读取微信窗口内容。
 - 不自动发送消息，也不提供自动回复开关。
 - 不向微信发送消息、不修改微信数据库；只在你点击「填入」时写入当前会话的输入框，不点击发送，不操作语音、转账、红包、好友或群聊管理。
 - 不导入或导出聊天记录文件；WeFlow 的数据库和密钥由 WeFlow 自己管理。
-- 不自动打开 Sherlock 搜到的链接，不把聊天正文发送给 Sherlock，也不会用检索结果自动切换或操作微信。
+- 不自动打开 Sherlock 搜到的链接；只有你单击某个结果时才会用系统浏览器打开。不把聊天正文、备注或 wxid 发送给 Sherlock，也不会用检索结果自动切换或操作微信。
 
 ## 前置条件
 
@@ -42,7 +42,7 @@
 - **必需：**本机已安装并初始化 [WeFlow CLI](https://github.com/zhuobichen/weflow-cli)（其自身需要 Node.js 和 Python）。WeChat Wingman 通过 `weflow.cmd` / `weflow-cli` 调用它。
 - 一个 OpenAI 兼容 / DeepSeek / Anthropic / Gemini 模型 API Key。没有 Key 时无法生成 AI 建议，但仍可查看会话和关系页面。
 
-> WeChat Wingman 不直接解密微信数据库，也不负责安装、初始化或重新扫描 WeFlow 密钥。微信升级后如读取报错，请按 WeFlow 文档重新扫描密钥。
+> WeChat Wingman 不直接解密微信聊天数据库，也不负责安装、初始化或重新扫描 WeFlow 密钥。应用会只读打开 WeFlow 自己的加密联系人库（仅取微信昵称/微信号用于 Sherlock）；如果联系人库或会话读取报错，请在微信升级后按 WeFlow 文档重新扫描密钥。
 
 ## 安装
 
@@ -60,7 +60,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 powershell -ExecutionPolicy Bypass -File .\start-local-ai-chat.ps1
 ```
 
-脚本等待微信主窗口出现后再启动应用；微信退出时自动结束。应用本身不会激活、点击或切换微信窗口；只有你点「填入」时才写入当前会话输入框。
+脚本等待微信主窗口出现后再启动应用；微信退出时自动结束。应用本身不会激活、点击或切换微信窗口；它会只读跟随当前白名单会话来更新自己的显示，只有你点「填入」时才写入当前会话输入框。
 
 可选：登录后自动启动。
 
@@ -101,6 +101,7 @@ powershell -ExecutionPolicy Bypass -File .\uninstall-autostart.ps1
 
 - **不保存聊天数据库。** 应用只把 WeFlow 返回的消息放在内存中用于当前会话分析与显示；重启后重新从 WeFlow 读取。
 - `config.json` 保存白名单、目标关系、用户填写的关键信息、窗口状态和模型配置等；请勿提交到 Git。
+- **联系人解析与 Sherlock**：只读 WeFlow 联系人库，仅取微信昵称和微信号，不读取备注用于查询；`config.json` 的 `sherlock_lookups` 会保存检索结果、查询来源、相关 wxid/昵称/微信号和时间，供再次打开会话时显示。关闭自动 Sherlock 后不会新增网络检索，历史结果仍保留。
 - 模型密钥推荐存放在当前 Windows 用户环境变量中，不写入 `config.json`。
 - 旧版本可能遗留 `messages.sqlite3`；新版不再写入它，设置页的清理按钮只删除该旧缓存，不会删除微信、WeFlow 或当前配置。
 - 日志只记录运行状态、会话标题和错误信息，不记录聊天正文（除非你主动在排查时提供）。
@@ -120,13 +121,13 @@ powershell -ExecutionPolicy Bypass -File .\uninstall-autostart.ps1
 
 **应用显示没有会话或读取失败？** 确认 WeFlow CLI 可用：`weflow-cli --version`、`weflow-cli check`；确认 WeFlow 的聊天数据目录和密钥有效。微信或 WeFlow 升级后可能需要重新运行 `weflow-cli dbkey --scan --save`（具体以 WeFlow 文档为准）。
 
-**为什么应用不跟着我在微信里切换的会话？** 这是有意设计：应用不监听微信窗口、不抢鼠标。请在悬浮窗自己的会话列表里选择会话。
+**应用会跟着我在微信里切换的会话吗？** 会，但只切换悬浮窗的查看对象：应用每秒只读当前聊天输入框的标题，发现它是白名单会话时，让悬浮窗只读跟随过去，不点击、不切换微信。若没有跟随，请确认会话在白名单里、显示标题非空且与 WeFlow 会话标题一致；你也可以随时在悬浮窗自己的列表里手动选择。
 
 **会把消息自动发出去吗？** 不会。应用只生成文本；需要你复制，或点击「填入」写进当前微信输入框，再由你检查并手动发送。
 
 **界面会遮挡微信或抢焦点吗？** 悬浮窗可以置顶、调整大小或关闭；它不会移动鼠标、切换会话或主动激活微信。「填入」通过 UI Automation 写入当前会话输入框；若微信当前不是悬浮窗选中的会话，会拒绝填入并提示，避免串会话。安装时可选的自启动只会启动应用本身。
 
-**WeFlow 提示 `READ_FAILED` / 密钥错误？** 先查看 `weflow-cli check`，并在微信升级后重新扫描密钥；本应用不会自动执行扫描或修改微信数据。
+**WeFlow 提示 `READ_FAILED` / 密钥错误？** 先查看 `weflow-cli check`，并在微信升级后重新扫描密钥；本应用不会自动执行扫描或修改微信数据。Sherlock 提示联系人库读取失败时也一样，通常是 WeFlow 联系人库密钥失效。
 
 **模型返回错误 / 429？** 在设置页检查 API Key、Base URL、模型名和额度；可用“测试模型”确认连接。
 
@@ -145,7 +146,7 @@ powershell -ExecutionPolicy Bypass -File .\uninstall-autostart.ps1
 目录结构：
 
 ```text
-app/            只读 WeFlow 适配、悬浮窗、设置、文本对齐、手动填入当前输入框
+app/            只读 WeFlow 适配、联系人解析、当前会话跟随、悬浮窗、设置、文本对齐、手动填入输入框
 core/           提示词、模型调用、关系信号、关键信息提取、自我蒸馏
 docs/           架构、隐私和排障文档
 tools/          图标与模型接线示例
@@ -166,8 +167,9 @@ install-autostart.ps1      注册登录自启动
 - **方法与技能参考**：[goutoujunshi](https://github.com/shengjidaguai-china/goutoujunshi)、[goutoujunshi-chat](https://github.com/shengjidaguai-china/goutoujunshi-chat)、[ChatLab](https://github.com/ChatLab/ChatLab)、[relationship-candlestick-lab](https://github.com/ZhenyuanPAN822/relationship-candlestick-lab)
 - **数据与运行依赖**：[weflow-cli](https://github.com/zhuobichen/weflow-cli)、[WeFlow](https://github.com/hicccc77/WeFlow)
 - **填入输入框依赖**：[uiautomation](https://github.com/yinkaisheng/Python-UIAutomation-for-Windows)（Windows UI Automation 封装；仅在你点「填入」时写入当前微信输入框，不发送）
+- **联系人库读取依赖**：[sqlcipher3-wheels](https://github.com/laggykiller/sqlcipher3)（只读打开 WeFlow 加密联系人库）与 [cryptography](https://github.com/pyca/cryptography)（解密 WeFlow 配置里的本地密钥）
 - **早期调研（未直接集成）**：[WeChat-ClaudeCode-MCP](https://github.com/SsssssSynqa/WeChat-ClaudeCode-MCP)、[wxauto](https://github.com/cluic/wxauto)
-- **公开账号检索依赖**：[sherlock-project/sherlock](https://github.com/sherlock-project/sherlock)（跨站用户名检索工具；通过 `requirements.txt` 安装，仅在打开白名单会话时按显示名检索一次公开站点，结果仅供参考）
+- **公开账号检索依赖**：[sherlock-project/sherlock](https://github.com/sherlock-project/sherlock)（跨站用户名检索工具；通过 `requirements.txt` 安装，仅在首次打开白名单私聊时按 WeFlow 联系人库的微信昵称/微信号检索公开站点，结果仅供参考）
 
 > 说明：`LACERBA/local-ai-chat` 是历史署名上游，目前公开访问返回 404；其可公开访问的 Jev Windows 分支见上方 `LACERBA/jev-chat-windows-hzh-20260928`。
 

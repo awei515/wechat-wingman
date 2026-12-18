@@ -3,6 +3,8 @@ PySide6-Fluent-Widgets        # overlay UI (pulls in PySide6)
 pillow                        # small UI icons and vision test images
 sherlock-project              # public username lookup, triggered when a chat is opened
 uiautomation                  # write the selected reply into the current WeChat input box on click
+sqlcipher3-wheels             # read WeFlow's encrypted contact DB read-only for nickname/alias lookup
+cryptography                  # decrypt WeFlow's lock: values (PBKDF2 + AES-GCM)
 
 # model SDKs: one official client per protocol, no hand-written HTTP (see core/llm.py)
 openai                        # OpenAI Chat Completions: DeepSeek, OpenRouter, Moonshot, GLM, Qwen, ...

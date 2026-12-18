@@ -38,7 +38,7 @@ https://github.com/jev-chat/jev-chat-windows
 - Relationship Candlestick Lab：https://github.com/ZhenyuanPAN822/relationship-candlestick-lab （关系趋势可视化的可选方法参考）
 - WeChat-ClaudeCode-MCP：https://github.com/SsssssSynqa/WeChat-ClaudeCode-MCP （早期只读接口调研，未直接集成代码）
 - wxauto：https://github.com/cluic/wxauto （早期 Windows 自动化方案调研；因需要窗口/输入自动化而未采用）
-- Sherlock：https://github.com/sherlock-project/sherlock （MIT；通过 pip 安装的公开账号检索依赖；仅在用户打开白名单会话时按显示名检索一次公开站点，结果可能误报）
+- Sherlock：https://github.com/sherlock-project/sherlock （MIT；通过 pip 安装的公开账号检索依赖；仅在用户首次打开白名单私聊时，按 WeFlow 联系人库中的微信昵称和微信号检索公开站点，结果可能误报）
 
 完整清单与用途见仓库根目录的 `REFERENCES.md`。
 
@@ -59,6 +59,8 @@ PySide6-Fluent-Widgets，该组件是 GPLv3 协议，非商用免费，商用需
 | typesafe-sdk | MIT | TypeSafe 官方 SDK，Jev 判断走 TypeSafe 直连时使用 |
 | uiautomation | Apache-2.0 | Windows UI Automation 封装（https://github.com/yinkaisheng/Python-UIAutomation-for-Windows）；仅在用户点击「填入」时写当前微信输入框，不发送 |
 | comtypes | MIT | uiautomation 的传递依赖 |
+| sqlcipher3-wheels | zlib/libpng（SQLCipher 本身为 BSD-3-Clause） | SQLCipher Python 绑定（https://github.com/laggykiller/sqlcipher3）；只读打开 WeFlow 联系人库以查询微信昵称和微信号 |
+| cryptography | Apache-2.0 OR BSD-3-Clause | 本地加密库（https://github.com/pyca/cryptography）；解密 WeFlow 配置中的本地密钥后只读连接联系人库 |
 
 可选外部工具 [WeFlow CLI](https://github.com/zhuobichen/weflow-cli) 由用户自行安装，不随本项目分发；
 其许可证与数据访问方式以其发行包为准。WeChat Wingman 只调用用户本机已安装的 WeFlow CLI。

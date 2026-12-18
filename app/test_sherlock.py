@@ -137,19 +137,32 @@ class SherlockMainTests(unittest.TestCase):
                 patch.object(app_main.threading, "Thread", self._thread_class()):
             first = app_main.on_chat_opened("Alice")
             second = app_main.on_chat_opened("Alice")
-        self.assertEqual(first, {"status": "searching", "username": "Alice"})
+        self.assertEqual(first, {"status": "searching", "username": "wxid_alice"})
         self.assertEqual(second, first)
         self.assertEqual(len(self.started), 1)
         self.assertTrue(self.started[0].started)
         self.assertEqual(self.started[0].kwargs.get("target"), app_main._sherlock_bg)
+        self.assertEqual(self.started[0].kwargs.get("args"), ("Alice", "wxid_alice"))
         self.assertIn("Alice", app_main._sherlock_running)
 
     def test_saved_result_is_returned_without_searching_again(self):
-        saved = {"status": "done", "username": "Alice", "results": [{"site": "GitHub", "url": "https://github.com/alice"}]}
+        saved = {
+            "status": "done", "username": "wxid_alice",
+            "queries": [{"label": "微信昵称", "value": "alice"}],
+            "results": [{"site": "GitHub", "url": "https://github.com/alice"}],
+        }
         with patch.object(app_main.settings, "sherlock_lookup_for", return_value=saved), \
                 patch.object(app_main.threading, "Thread", self._thread_class()):
             self.assertEqual(app_main.on_chat_opened("Alice"), saved)
         self.assertEqual(self.started, [])
+
+    def test_legacy_display_name_result_is_rerun_once(self):
+        legacy = {"status": "done", "username": "Alice", "results": []}
+        with patch.object(app_main.settings, "sherlock_lookup_for", return_value=legacy), \
+                patch.object(app_main.threading, "Thread", self._thread_class()):
+            state = app_main.on_chat_opened("Alice")
+        self.assertEqual(state, {"status": "searching", "username": "wxid_alice"})
+        self.assertEqual(len(self.started), 1)
 
     def test_groups_and_disabled_search_are_skipped(self):
         with patch.object(app_main.settings, "sherlock_lookup_for", return_value=None):
@@ -191,6 +204,55 @@ class SherlockMainTests(unittest.TestCase):
         self.assertNotIn("Alice", app_main._sherlock_running)
 
 
+class SherlockMainRecordTests(unittest.TestCase):
+    def test_merges_nickname_and_alias_results_and_labels_source(self):
+        identity = {
+            "username": "wxid_alice", "nick_name": "alice", "alias": "alice_gg",
+            "queries": [
+                {"label": "微信昵称", "value": "alice"},
+                {"label": "微信号", "value": "alice_gg"},
+            ],
+        }
+        responses = {
+            "alice": [{"site": "GitHub", "url": "https://github.com/alice"}],
+            "alice_gg": [
+                {"site": "GitHub", "url": "https://github.com/alice"},
+                {"site": "Reddit", "url": "https://reddit.com/user/alice_gg"},
+            ],
+        }
+        with patch.object(app_main.sherlock_lookup, "lookup", side_effect=lambda value: responses[value]):
+            record = app_main._sherlock_record(identity)
+        self.assertEqual(record["status"], "done")
+        self.assertEqual(record["queries"], identity["queries"])
+        self.assertEqual(record["results"], [
+            {"site": "GitHub", "url": "https://github.com/alice", "via": "微信昵称", "query": "alice"},
+            {"site": "Reddit", "url": "https://reddit.com/user/alice_gg", "via": "微信号", "query": "alice_gg"},
+        ])
+
+    def test_partial_failure_keeps_results_and_all_failure_raises(self):
+        identity = {
+            "username": "wxid_alice", "nick_name": "alice", "alias": "alice_gg",
+            "queries": [
+                {"label": "微信昵称", "value": "alice"},
+                {"label": "微信号", "value": "alice_gg"},
+            ],
+        }
+        with patch.object(app_main.sherlock_lookup, "lookup",
+                          side_effect=[RuntimeError("timeout"), [{"site": "GitHub", "url": "https://github.com/a"}]]):
+            record = app_main._sherlock_record(identity)
+        self.assertEqual(record["results"][0]["via"], "微信号")
+        self.assertIn("微信昵称检索失败", record["warnings"][0])
+        with patch.object(app_main.sherlock_lookup, "lookup", side_effect=[RuntimeError("a"), RuntimeError("b")]):
+            with self.assertRaisesRegex(RuntimeError, "微信号检索失败"):
+                app_main._sherlock_record(identity)
+
+    def test_empty_identity_does_not_fall_back_to_remark_or_display_name(self):
+        with patch.object(app_main.sherlock_lookup, "lookup") as lookup:
+            with self.assertRaisesRegex(RuntimeError, "没有可用的微信昵称或微信号"):
+                app_main._sherlock_record({"username": "wxid_alice", "nick_name": "", "alias": "", "queries": []})
+        lookup.assert_not_called()
+
+
 class SherlockOverlayTests(unittest.TestCase):
     def _overlay(self):
         fake = SimpleNamespace(
@@ -203,27 +265,46 @@ class SherlockOverlayTests(unittest.TestCase):
     def test_opening_once_then_rendering_results_with_escaped_links(self):
         fake = self._overlay()
         Overlay._show_sherlock(fake, "Alice")
-        self.assertIn("正在用 Sherlock", fake.sherlockNote.text)
+        self.assertIn("正在识别微信昵称/微信号并用 Sherlock", fake.sherlockNote.text)
         fake.on_chat_opened = lambda title: self.fail("must not trigger a second time")
         Overlay._show_sherlock(fake, "Alice")
         fake._sherlock["Alice"] = {
-            "status": "done", "username": "Alice<script>",
-            "results": [{"site": "GitHub", "url": "https://github.com/a?x=1&y=2"}],
+            "status": "done", "username": "wxid_alice",
+            "queries": [
+                {"label": "微信昵称", "value": "Alice<script>"},
+                {"label": "微信号", "value": "alice_gg"},
+            ],
+            "results": [{"site": "GitHub", "url": "https://github.com/a?x=1&y=2", "via": "微信昵称"}],
             "at": "2026-12-18 18:00",
         }
         fake._render_sherlock()
         self.assertIn("Alice&lt;script&gt;", fake.sherlockNote.text)
+        self.assertIn("微信昵称", fake.sherlockNote.text)
+        self.assertIn("微信号", fake.sherlockNote.text)
+        self.assertIn("（微信昵称）", fake.sherlockNote.text)
         self.assertIn("https://github.com/a?x=1&amp;y=2", fake.sherlockNote.text)
         self.assertIn("可能误报", fake.sherlockNote.text)
         self.assertTrue(fake.sherlockNote.visible)
 
+    def test_legacy_display_name_record_is_labelled_as_old_format(self):
+        fake = self._overlay()
+        fake._sherlock["Alice"] = {
+            "status": "done", "username": "Alice<script>", "results": [],
+        }
+        fake._render_sherlock()
+        self.assertIn("旧版会话显示名", fake.sherlockNote.text)
+        self.assertIn("Alice&lt;script&gt;", fake.sherlockNote.text)
+
     def test_error_and_empty_results_are_visible(self):
         fake = self._overlay()
-        fake._sherlock["Alice"] = {"status": "error", "username": "Alice", "error": "network down"}
+        fake._sherlock["Alice"] = {
+            "status": "error", "username": "wxid_alice", "error": "network down",
+            "queries": [{"label": "微信昵称", "value": "alice"}],
+        }
         fake._render_sherlock()
         self.assertIn("network down", fake.sherlockNote.text)
         self.assertIn("不会自动重试", fake.sherlockNote.text)
-        fake._sherlock["Alice"] = {"status": "done", "username": "Alice", "results": []}
+        fake._sherlock["Alice"] = {"status": "done", "username": "Alice", "results": [], "queries": []}
         fake._render_sherlock()
         self.assertIn("未发现公开账号线索", fake.sherlockNote.text)
 

@@ -9,8 +9,8 @@ from datetime import datetime
 from math import isfinite
 from types import SimpleNamespace
 
-from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtCore import QObject, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QSizeGrip, QSizePolicy,
     QStackedWidget, QVBoxLayout, QWidget,
@@ -572,9 +572,11 @@ class Overlay:
         self.readState.setWordWrap(True)
         body.addWidget(self.readState)
         self.sherlockNote = _label("", 11, _MUTED)
+        self.sherlockNote.setTextFormat(Qt.RichText)
         self.sherlockNote.setWordWrap(True)
-        self.sherlockNote.setOpenExternalLinks(True)
+        self.sherlockNote.setOpenExternalLinks(False)
         self.sherlockNote.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        self.sherlockNote.linkActivated.connect(self._open_sherlock_link)
         self.sherlockNote.setAccessibleName("Sherlock 公开账号检索结果")
         self.sherlockNote.hide()
         body.addWidget(self.sherlockNote)
@@ -2096,6 +2098,22 @@ class Overlay:
         if current not in titles:
             self._switch_to(titles[0] if titles else "")
 
+    def follow_chat(self, title):
+        """微信当前对话框变化时，悬浮窗自动跟随到对应白名单会话。
+
+        只更新界面里的查看对象，不对微信做任何操作，也不触发下拉框的用户选择信号。
+        """
+        title = str(title or "").strip()
+        if not title or title == self._shown:
+            return
+        index = self.chatBox.findText(title)
+        if index < 0:
+            return
+        self.chatBox.blockSignals(True)
+        self.chatBox.setCurrentIndex(index)
+        self.chatBox.blockSignals(False)
+        self._switch_to(title)
+
     def _add_chat(self, title):
         """新会话自动进下拉框；addItem 添第一条时会自己选中，别让它触发切换。"""
         if not title or self.chatBox.findText(title) >= 0:
@@ -2417,6 +2435,12 @@ class Overlay:
         if title == self._shown:
             self._render_sherlock()
 
+    def _open_sherlock_link(self, url):
+        parsed = QUrl(str(url or ""))
+        if parsed.scheme().lower() not in ("http", "https") or not parsed.host():
+            return
+        QDesktopServices.openUrl(parsed)
+
     def _render_sherlock(self):
         title = self._shown
         state = self._sherlock.get(title)
@@ -2424,32 +2448,53 @@ class Overlay:
             self.sherlockNote.hide()
             return
         status = state.get("status")
+        queries = [
+            query for query in (state.get("queries") or [])
+            if isinstance(query, dict) and str(query.get("value") or "").strip()
+        ]
+        query_parts = []
+        for query in queries:
+            label = html.escape(str(query.get("label") or "微信昵称"), quote=True)
+            value = html.escape(str(query.get("value") or ""), quote=True)
+            query_parts.append(f"{label}「{value}」")
+        query_text = "、".join(query_parts)
         username = str(state.get("username") or title)
         safe_user = html.escape(username, quote=True)
         if status == "searching":
-            text = f"正在用 Sherlock 自动检索公开账号「{safe_user}」…（本会话只检索一次）"
+            text = "正在识别微信昵称/微信号并用 Sherlock 自动检索公开账号…（本会话只检索一次）"
         elif status == "error":
             error = html.escape(str(state.get("error") or "未知错误")[:300], quote=True)
-            text = f"Sherlock 自动检索失败：{error}（本会话不会自动重试）"
+            prefix = f"Sherlock 按 {query_text} 检索失败" if query_text else f"Sherlock 按「{safe_user}」检索失败"
+            text = f"{prefix}：{error}（本会话不会自动重试）"
         else:
             results = state.get("results") or []
             when = html.escape(str(state.get("at") or ""), quote=True)
+            basis = f"按 {query_text}" if query_text else f"按旧版会话显示名「{safe_user}」"
             if results:
                 lines = []
                 for item in results[:8]:
                     site = html.escape(str(item.get("site") or ""), quote=True)
-                    url = html.escape(str(item.get("url") or ""), quote=True)
-                    lines.append(f'• {site}：<a href="{url}">{url}</a>')
+                    raw_url = str(item.get("url") or "")
+                    if not raw_url.lower().startswith(("http://", "https://")):
+                        continue
+                    url = html.escape(raw_url, quote=True)
+                    via = html.escape(str(item.get("via") or ""), quote=True)
+                    via_text = f"（{via}）" if via else ""
+                    lines.append(f'• {site}{via_text}：<a href="{url}">{url}</a>')
                 more = f"<br>… 另有 {len(results) - 8} 个结果，已在配置中保存。" if len(results) > 8 else ""
-                text = (f"Sherlock 按显示名「{safe_user}」找到 {len(results)} 个公开账号线索"
+                text = (f"Sherlock {basis}找到 {len(results)} 个公开账号线索"
                         f"（可能误报，请点开核对）：<br>" + "<br>".join(lines) + more)
             else:
-                text = f"Sherlock 按显示名「{safe_user}」检索完成：未发现公开账号线索。"
+                text = f"Sherlock {basis}检索完成：未发现公开账号线索。"
+            warnings = [str(item) for item in (state.get("warnings") or []) if item]
+            if warnings:
+                warning = html.escape("；".join(warnings)[:300], quote=True)
+                text += f'<br><span style="color:{_MUTED}">部分检索未完成：{warning}</span>'
             if when:
                 text += f'<br><span style="color:{_MUTED}">检索于 {when} · 已检索过的会话不会自动重复</span>'
         self.sherlockNote.setText(text)
         self.sherlockNote.setToolTip(
-            "Sherlock 只按会话显示名查询公开站点；显示名不一定等于对方的社交账号，结果也可能有误报。"
+            "Sherlock 只用微信昵称和微信号查询公开站点（不用备注）；昵称或微信号也可能被他人使用，结果可能误报。"
         )
         self.sherlockNote.show()
 

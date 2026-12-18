@@ -25,6 +25,25 @@ def _combined_draft(existing: str, text: str) -> str:
     return existing + separator + text
 
 
+def current_wechat_chat_title() -> str:
+    """只读微信当前会话标题；不激活、不点击、不写入。
+
+    输入框控件的 Name 在微信 4.x 中就是当前会话标题。找不到微信或输入框时返回
+    空字符串，调用方应保持上一次识别的结果。
+    """
+    try:
+        auto = _load_uiautomation()
+        window = auto.WindowControl(searchDepth=1, Name=WECHAT_WINDOW_TITLE)
+        if not window.Exists(1, 0.1):
+            return ""
+        field = window.EditControl(AutomationId=INPUT_AUTOMATION_ID)
+        if not field.Exists(1, 0.1):
+            return ""
+        return str(getattr(field, "Name", "") or "").strip()
+    except Exception:
+        return ""
+
+
 def fill_wechat_input(text: str, expected_title: str) -> tuple[bool, str]:
     """把 text 写入微信输入框，返回 (是否成功, 界面提示)。
 

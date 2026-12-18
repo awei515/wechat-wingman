@@ -26,8 +26,10 @@
 | --- | --- | --- |
 | zhuobichen/weflow-cli | 必需的运行时 CLI；本应用通过它只读获取会话、消息和缓存朋友圈，不随本仓库分发 | https://github.com/zhuobichen/weflow-cli |
 | hicccc77/WeFlow | WeFlow 数据工具生态与本地数据管理参考；微信数据库与密钥由 WeFlow 自行管理 | https://github.com/hicccc77/WeFlow |
-| sherlock-project/sherlock | 公开账号检索运行时依赖（通过 pip 安装）；用户首次打开白名单私聊时按会话显示名检索一次公开站点，可关闭，不用于自动确认身份 | https://github.com/sherlock-project/sherlock |
+| sherlock-project/sherlock | 公开账号检索运行时依赖（通过 pip 安装）；用户首次打开白名单私聊时，按 WeFlow 联系人库中的微信昵称和微信号各检索一次公开站点，合并去重并标明来源，可关闭，不用于自动确认身份 | https://github.com/sherlock-project/sherlock |
 | yinkaisheng/Python-UIAutomation-for-Windows | Windows UI Automation 封装（pip 包 uiautomation）；仅用于用户点击「填入」时定位微信当前会话输入框并写入候选，不发送、不切换会话 | https://github.com/yinkaisheng/Python-UIAutomation-for-Windows |
+| laggykiller/sqlcipher3 | SQLCipher Python 绑定（pip 包 sqlcipher3-wheels）；只读打开 WeFlow 联系人库以查询微信昵称和微信号，不修改数据库 | https://github.com/laggykiller/sqlcipher3 |
+| pyca/cryptography | 本地加密库（pip 包 cryptography）；解密 WeFlow 配置中的 `lock:` 值以只读连接联系人库 | https://github.com/pyca/cryptography |
 
 ## 早期调研（未直接集成代码）
 

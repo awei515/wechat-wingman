@@ -8,12 +8,18 @@
 - 输入框不可用、只读、会话标题不一致或回读校验失败时会拒绝填入并提示，避免把候选串到别的聊天；原有草稿会保留并另起一行追加。
 - 新增 `app/wechat_input.py`、`uiautomation` 运行依赖和 14 项填入逻辑测试；README、ARCHITECTURE、PRIVACY、TROUBLESHOOTING、REFERENCES、NOTICE 同步说明这条边界。
 
+### 只读跟随当前微信会话
+
+- 新增后台线程 `current_chat_watch`：每秒通过 Windows UI Automation 只读当前聊天输入框的标题（`chat_input_field.Name`），只在该标题属于 WeFlow 会话列表中的白名单会话时，让悬浮窗的查看对象跟随过去；不激活、不点击、不切换微信窗口，也不移动鼠标。
+- 悬浮窗新增 `Overlay.follow_chat()`，只更新下拉框与页面内容；用户在悬浮窗里手动查看其他白名单会话时不会被覆盖，直到微信切换到新的白名单会话。
+- 当前会话标题只在内存中使用，不写入数据库或日志正文。
+
 ### 自动 Sherlock 公开账号检索
 
-- 新增 `app/sherlock_lookup.py` 与 `sherlock-project` 依赖：首次打开一个白名单私聊会话时，后台按会话显示名运行一次 Sherlock，结果以可点击链接显示在悬浮窗中，群聊自动跳过。
-- 每个会话只自动检索一次：结果、错误和时间保存到 `config.json` 的 `sherlock_lookups`，再次打开只显示已有结果；设置页新增自动检索开关（`sherlock_auto`）。
-- 检索只提交会话显示名，不发送聊天正文；不自动打开链接、不操作微信。仍在白名单会话打开时触发一次网络请求，显示名可能不是对方真实账号，结果可能有误报。
-- 新增解析、触发去重、持久化与界面展示测试。
+- 新增 `app/sherlock_lookup.py` 与 `sherlock-project` 依赖：首次打开一个白名单私聊会话时，通过 `app/wechat_contacts.py` 只读打开 WeFlow 的加密联系人库，用微信昵称和微信号（不使用备注/会话显示名）分别运行 Sherlock，合并去重并标明来源（微信昵称/微信号）。结果以可点击链接显示在悬浮窗中，群聊自动跳过。
+- 每个会话只自动检索一次：结果、错误、查询来源、相关 wxid/昵称/微信号和时间保存到 `config.json` 的 `sherlock_lookups`，再次打开只显示已有结果；旧版按显示名保存的结果会按新规则重查一次。设置页有自动检索开关（`sherlock_auto`）。
+- 没有可用微信昵称/微信号时提示并跳过，不回退到备注或显示名；部分查询失败保留其他结果并显示警告，全部失败显示错误。不自动打开链接，只有用户单击结果时用系统浏览器打开；不发送聊天正文或备注。
+- 新增 `sqlcipher3-wheels` 与 `cryptography` 运行依赖，用于只读连接联系人库与解密 WeFlow 配置里的本地密钥；新增联系人库、当前会话跟随、Sherlock 解析/触发/持久化/界面测试。
 
 ### 只读 WeFlow 与无鼠标模式
 
@@ -29,7 +35,7 @@
 
 - 新增 `REFERENCES.md`，完整记录直接上游、方法与技能参考、只读数据依赖和早期调研项目；同步更新 README 与 NOTICE 的参考项目清单。
 - 新增 `AGENTS.md`，约定每次修改测试通过后提交并推送 `origin main`，并禁止提交本地配置、聊天数据库、日志和密钥。
-- 补充 OSINT 调研对象 `sherlock-project/sherlock`（跨站用户名检索）；仅登记为未集成参考，项目仍不执行自动查人或身份关联。
+- 自动 Sherlock 现在只使用 WeFlow 联系人库的微信昵称和微信号；相关依赖与来源已同步登记到 `REFERENCES.md`、`README.md` 和 `NOTICE`。
 
 ### 之前已完成的功能
 
