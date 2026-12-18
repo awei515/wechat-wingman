@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-"""浅色置顶回复助手：回复建议、会话级自动回复和独立设置页。"""
-import ctypes
+"""浅色置顶回复助手：只读 WeFlow、按需生成建议，不自动操作微信。"""
 import os
 import sys
 import threading
@@ -204,42 +203,33 @@ class _ReplyCard(_Surface):
         box.addWidget(self.text)
         bottom = QHBoxLayout()
         bottom.addStretch(1)
-        self.replyButton = PushButton("发送" if kind == "开场" else "回复", self)
-        self.replyButton.setAccessibleName(f"发送{'推荐' + kind if recommended else f'{kind} {number}'}：确认后发送")
-        self.replyButton.setToolTip("确认后把这条候选直接发到当前会话")
-        self.replyButton.clicked.connect(lambda: owner._reply(index))
-        bottom.addWidget(self.replyButton)
-        self.fillButton = (PrimaryPushButton if recommended else PushButton)("填入", self)
-        self.fillButton.setAccessibleName(f"填入{'推荐' + kind if recommended else f'{kind} {number}'}")
-        self.fillButton.clicked.connect(lambda: owner._fill(index))
-        bottom.addWidget(self.fillButton)
+        self.copyTextButton = (PrimaryPushButton if recommended else PushButton)("复制", self)
+        self.copyTextButton.setAccessibleName(f"复制{'推荐' + kind if recommended else f'{kind} {number}'}")
+        self.copyTextButton.setToolTip("复制到剪贴板，由你修改并自行发送")
+        self.copyTextButton.clicked.connect(lambda: owner._copy(index))
+        bottom.addWidget(self.copyTextButton)
         box.addLayout(bottom)
         self.set_compact(owner._compact)
 
     def set_available(self, enabled):
-        self.fillButton.setEnabled(enabled)
-        self.replyButton.setEnabled(enabled)
+        self.copyTextButton.setEnabled(enabled)
         self.copyButton.setEnabled(enabled)
 
     def set_compact(self, compact):
         self.box.setContentsMargins(12, 8, 12, 8) if compact else self.box.setContentsMargins(16, 12, 16, 12)
-        self.fillButton.setMinimumWidth(80 if compact else 100)
-        self.replyButton.setMinimumWidth(64 if compact else 76)
+        self.copyTextButton.setMinimumWidth(64 if compact else 76)
 
 
 class Overlay:
-    def __init__(self, on_fill, on_toggle_capture=None, on_target_change=None, result_of=None,
-                 on_toggle_debug=None, app_key_of=None, on_processing_change=None, on_logging_change=None,
-                 known_chats_of=None, on_read_history=None, on_reply=None, on_delete_local=None,
-                 on_generate=None, on_start_chat=None, on_clear_all=None):
+    def __init__(self, on_target_change=None, result_of=None, on_toggle_debug=None, app_key_of=None,
+                 on_processing_change=None, on_logging_change=None, known_chats_of=None,
+                 on_delete_local=None, on_generate=None, on_start_chat=None, on_clear_all=None):
         """result_of(会话名) → 那个会话上次的结果或 None；切着看别的会话时用它把旧结果放回来。
         on_target_change(会话名, 人名) → 用户在群里挑了回复对象。
         on_toggle_debug(开不开) → 开关调试视图那个独立窗口。"""
         self.app = QApplication.instance() or QApplication([])
         setTheme(Theme.LIGHT)
         setThemeColor(_GREEN, save=False)
-        self.on_fill = on_fill
-        self.on_toggle_capture = on_toggle_capture
         self.on_target_change = on_target_change
         self.on_toggle_debug = on_toggle_debug
         self.app_key_of = app_key_of or (lambda: "wechat")
@@ -247,15 +237,12 @@ class Overlay:
         self.on_processing_change = on_processing_change
         self.on_logging_change = on_logging_change
         self.known_chats_of = known_chats_of
-        self.on_read_history = on_read_history
-        self.on_reply = on_reply
         self.on_delete_local = on_delete_local
         self.on_clear_all = on_clear_all
         self.on_generate = on_generate
         self.on_start_chat = on_start_chat
         self._resize_ready = False
         self._resize_timer = QTimer(self.win if hasattr(self, "win") else self.app)
-        self._history_busy = False
         self._radar_busy = False
         self._style_busy = False
         self._radar_cache = {}
@@ -266,7 +253,6 @@ class Overlay:
         self._styleFetched.done.connect(self._style_distilled)
         self.whitelistChecks = {}
         self._whitelist_back_page = None
-        self.read_states = {}
         self.cands = []
         self.cards = []
         self._busy = False
@@ -281,7 +267,6 @@ class Overlay:
         self.last_who = {}  # {会话名: 最后一条消息的发言人 her/me}
         self.unanswered = {}  # {会话名: 末尾连续对方消息数，用来提醒“还没回”}
         self.targets = {}  # {会话名: ([发言人], 当前回复对象)}
-        self._chat = ""  # 微信当前开着的会话
         self._shown = ""  # 界面上正在看的会话（浏览时和上面不一样）
         self._always_on_top = settings.always_on_top()
         self.win = _MainWindow(self._relayout)
@@ -310,20 +295,10 @@ class Overlay:
         self.subtitle = _label("WeChat Wingman", 12, _MUTED)
         self.subtitle.setAttribute(Qt.WA_TransparentForMouseEvents)
         title.addWidget(self.subtitle, 1)
-        self.captureSwitch = SwitchButton(header)
-        self.captureSwitch.setOnText("采集中")
-        self.captureSwitch.setOffText("已暂停")
-        self.captureSwitch.setToolTip("开启或暂停消息读取与本地 SQLite 保存，与生成建议和自动发送独立")
-        self.captureSwitch.setAccessibleName("开启或暂停采集")
-        self.captureSwitch.setChecked(True)
-        self.captureSwitch.checkedChanged.connect(self._capture_toggled)
-        title.addWidget(self.captureSwitch)
         self.topButton = _tool(FIF.PIN if self._always_on_top else FIF.UNPIN,
                                "取消窗口置顶" if self._always_on_top else "窗口置顶",
                                self._toggle_topmost, header)
         title.addWidget(self.topButton)
-        self.readHistoryButton = _tool(FIF.HISTORY, "向上滚动读取当前会话更早的聊天记录", self._read_history, header)
-        title.addWidget(self.readHistoryButton)
         self.whitelistButton = _tool(FIF.PEOPLE, "选择分析白名单", self.open_whitelist, header)
         title.addWidget(self.whitelistButton)
         self.settingsButton = _tool(FIF.SETTING, "设置", self.open_settings, header)
@@ -360,7 +335,7 @@ class Overlay:
         self._refresh_memory_reminder()
         footer = QHBoxLayout()
         footer.setContentsMargins(20, 9, 8, 8)
-        footer.addWidget(_label(f"手动填入不发送 · 自动回复按会话开启 · v{VERSION}", 11, _MUTED), 1)
+        footer.addWidget(_label(f"WeFlow 只读 · 不自动切换 · 不自动发送 · v{VERSION}", 11, _MUTED), 1)
         grip = QSizeGrip(self.win)
         grip.setFixedSize(16, 16)
         footer.addWidget(grip, 0, Qt.AlignBottom)
@@ -378,18 +353,10 @@ class Overlay:
         self._resize_timer.timeout.connect(self._save_window_size)
         self._relayout(self.win.width(), self.win.height())  # resizeEvent 补不到构造时这一次
         self._resize_ready = True
-        self.set_status("仅采集模式：消息保存到本地 SQLite" if not settings.analysis_enabled()
-                        else "等待新消息" if settings.has_key() else "需要配置模型",
-                        "idle" if not settings.analysis_enabled() or settings.has_key() else "warning")
+        self.set_status("WeFlow 只读读取中；选择会话后按需生成建议" if settings.analysis_enabled()
+                        else "WeFlow 只读读取中；生成建议已关闭",
+                        "idle" if settings.analysis_enabled() and settings.has_key() else "warning")
         self.win.show()
-        # GDI 退路抓屏时把助手窗排除，避免界面文字被当成聊天内容。
-        self._exclude_from_capture()
-
-    def _exclude_from_capture(self):
-        try:
-            ctypes.windll.user32.SetWindowDisplayAffinity(int(self.win.winId()), 0x11)
-        except Exception:
-            log_event("overlay.capture_exclusion_failed", level="warning", exc_info=True)
 
     def _toggle_topmost(self):
         self._set_always_on_top(not self._always_on_top)
@@ -398,7 +365,7 @@ class Overlay:
         self._set_always_on_top(bool(on))
 
     def _set_always_on_top(self, on):
-        """切换窗口置顶；Qt 改窗口标志可能重建原生窗口，所以同时恢复位置和抓屏排除。"""
+        """切换窗口置顶；Qt 改窗口标志可能重建原生窗口，所以同时恢复位置。"""
         on = bool(on)
         if on == self._always_on_top:
             self._sync_topmost_ui(on)
@@ -410,7 +377,6 @@ class Overlay:
         if was_visible:
             self.win.setGeometry(geometry)
             self.win.show()
-            self._exclude_from_capture()
             if on:
                 self.win.raise_()
         self._sync_topmost_ui(on)
@@ -475,8 +441,6 @@ class Overlay:
     def _apply_compact(self, compact):
         """紧凑/常规两套间距和可见性；断点没变时不会被调用。"""
         self.subtitle.setVisible(not compact)
-        self.captureSwitch.setOnText("" if compact else "采集中")
-        self.captureSwitch.setOffText("" if compact else "已暂停")
         for label in self._hintLabels:
             label.setVisible(not compact)
         self.referenceNote.setVisible(bool(self.cands) and not compact)
@@ -497,13 +461,13 @@ class Overlay:
         body.addLayout(heading)
         chat_row = QHBoxLayout()
         chat_row.setSpacing(8)
-        prefix = _label("当前会话", 12, _MUTED)
+        prefix = _label("会话", 12, _MUTED)
         prefix.setFixedWidth(56)
         chat_row.addWidget(prefix)
         self.chatBox = _FitCombo()
-        self.chatBox.setPlaceholderText("尚未识别到会话")
+        self.chatBox.setPlaceholderText("尚未从 WeFlow 读取到会话")
         self.chatBox.setAccessibleName("当前会话")
-        self.chatBox.setToolTip("聊天窗口切到哪个会话这里就跟到哪个；也可以自己选一个，只看它的记录和建议")
+        self.chatBox.setToolTip("只从 WeFlow 只读读取白名单会话；选择后按需点「回复」。不会切换微信窗口。")
         self.chatBox.currentIndexChanged.connect(self._on_chat_selected)
         chat_row.addWidget(self.chatBox, 1)
         self.chatFollow = _label("", 11, _MUTED)
@@ -591,25 +555,9 @@ class Overlay:
         body.addLayout(processing_row)
         self._render_processing()
         self.analysisSwitch.checkedChanged.connect(self._processing_toggled)
-        self.readState = _label("消息读取后自动保存到本地 SQLite", 11, _MUTED)
+        self.readState = _label("WeFlow 只读读取 · 不截图、不保存本地副本", 11, _MUTED)
         self.readState.setWordWrap(True)
-        self.readState.setToolTip(settings.message_db_path())
         body.addWidget(self.readState)
-        auto_row = QHBoxLayout()
-        auto_row.setSpacing(8)
-        self.autoPrefix = _label("自动回复", 12, _MUTED)
-        self.autoPrefix.setFixedWidth(72)
-        auto_row.addWidget(self.autoPrefix)
-        auto_row.addStretch(1)
-        self.autoReplySwitch = SwitchButton()
-        self.autoReplySwitch.setOnText("开")
-        self.autoReplySwitch.setOffText("关")
-        self.autoReplySwitch.setAccessibleName("当前会话自动回复")
-        self.autoReplySwitch.setToolTip("每个会话各自独立；开启后，本会话生成最佳回复时会点击微信发送按钮")
-        self.autoReplySwitch.checkedChanged.connect(self._auto_reply_toggled)
-        auto_row.addWidget(self.autoReplySwitch)
-        body.addLayout(auto_row)
-        self._render_auto_reply()
         self.targetRow = QWidget()  # 只有开了「群聊指定回复对象」且这个会话是群聊才露出来
         target_row = QHBoxLayout(self.targetRow)
         target_row.setContentsMargins(0, 0, 0, 0)
@@ -622,10 +570,6 @@ class Overlay:
         self.targetBox.setToolTip("三条候选都按这个人来写；不选就跟着最近说话的那位")
         self.targetBox.currentIndexChanged.connect(self._on_target_selected)
         target_row.addWidget(self.targetBox, 1)
-        self.atCheck = CheckBox("填入时带 @")
-        self.atCheck.setChecked(True)
-        self.atCheck.setToolTip("填入时在开头加「@名字 」。只是普通文字，不会变成真正的 @")
-        target_row.addWidget(self.atCheck)
         self.targetRow.hide()
         body.addWidget(self.targetRow)
         self.status = _label("", 12, _MUTED)
@@ -693,7 +637,7 @@ class Overlay:
         self.memoryNote.setAccessibleName("对方关键信息提醒")
         self.memoryNote.hide()
         body.addWidget(self.memoryNote)
-        self.referenceNote = _label("AI 建议可能有偏差；自动回复只为你明确开启的会话发送。", 11, _MUTED)
+        self.referenceNote = _label("AI 建议可能有偏差；助手不会自动发送，复制后请自行检查。", 11, _MUTED)
         self.referenceNote.hide()
         body.addWidget(self.referenceNote)
 
@@ -716,7 +660,7 @@ class Overlay:
         body.addLayout(history_row)
         self.feed = PlainTextEdit()
         self.feed.setReadOnly(True)
-        self.feed.setPlaceholderText("识别到的聊天内容会显示在这里")
+        self.feed.setPlaceholderText("从 WeFlow 只读读取的聊天内容会显示在这里")
         self.feed.setMaximumBlockCount(_LOG_LINES)
         self.feed.setFixedHeight(160)
         self.feed.hide()
@@ -778,19 +722,11 @@ class Overlay:
         target_row.addWidget(self.targetSwitch)
         box.addLayout(target_row)
         box.addWidget(self._hint(
-            "开了以后群聊里可以选回复给谁，候选会针对 TA 写，填入时可带 @。关了就正常回复。"
+            "开了以后群聊里可以选回复给谁，候选会针对 TA 写。关了就正常回复。"
         ))
-        auto_switch_row = QHBoxLayout()
-        auto_switch_row.addWidget(_label("自动切换新消息会话", 13), 1)
-        self.autoSwitch = SwitchButton()
-        self.autoSwitch.setOnText("开")
-        self.autoSwitch.setOffText("关")
-        self.autoSwitch.setAccessibleName("自动切换新消息会话")
-        auto_switch_row.addWidget(self.autoSwitch)
-        box.addLayout(auto_switch_row)
         box.addWidget(self._hint(
-            "检测到运行期间的新未读后串行切换并采集入库；关闭生成建议即可仅采集，"
-            "只有分析白名单里的会话会调用模型；自动回复由每个会话各自的开关决定。"
+            "助手只通过 WeFlow 只读读取白名单会话，不截图、不移动鼠标、不激活微信、"
+            "不自动切换会话、不自动发送；需要建议时由你点「回复」或「发起聊天」。"
         ))
         topmost_row = QHBoxLayout()
         topmost_row.addWidget(_label("窗口始终置顶", 13), 1)
@@ -817,7 +753,7 @@ class Overlay:
         ignored_label.setBuddy(self.ignoredChatsEdit)
         box.addWidget(self.ignoredChatsEdit)
         box.addWidget(self._hint(
-            "公众号、订阅号、服务号入口默认忽略。名单中的会话不自动切换、不生成建议、不自动发送；"
+            "公众号、订阅号、服务号入口默认忽略。名单中的会话才会被只读读取并用于生成建议；"
             "只匹配完整名称，不影响你在微信里手动浏览。"
         ))
         update_row = QHBoxLayout()
@@ -840,10 +776,7 @@ class Overlay:
         self.debugSwitch.checkedChanged.connect(self._debug_toggled)  # 这个开关立刻生效，不等「保存设置」
         debug_row.addWidget(self.debugSwitch)
         box.addLayout(debug_row)
-        box.addWidget(self._hint(
-            "另开一个窗口实时显示截到的画面和识别框：粉 = 未读候选、绿 = 我、蓝 = 对方、灰 = 过滤掉的灰字、"
-            "红 = 当成图片丢掉、黄 = 小字丢掉。只在内存里画，不存图。"
-        ))
+        self.debugSwitch.setToolTip("旧版截屏调试图标已停用；当前版本只读 WeFlow，不截图。")
         logging_row = QHBoxLayout()
         logging_row.addWidget(_label("记录诊断日志", 13), 1)
         self.loggingSwitch = SwitchButton()
@@ -930,9 +863,7 @@ class Overlay:
         upload_row.addWidget(self.visionUploadSwitch)
         box.addLayout(upload_row)
         box.addWidget(self._hint(
-            "默认仅本地 OCR。开启图片上传后，只发送单条目标消息裁剪图（内存 Base64），不保存原图；"
-            "视频只看封面。照片和表情需要支持图像输入的模型，模糊缩略图可能无法完整识别；"
-            "仅 OCR 或识别失败时仍可自动回复，信息不确定的部分会用自然的疑问句确认。"
+            "旧版截图/OCR 图片识别设置，当前版本不会截图或读取图片，这些选项不再参与分析。"
         ))
         self.vision = self._model_group(box, "视觉识别 · 独立模型", "vision", providers.VISION_PROVIDERS)
         self.visionTestButton = PushButton("验证图像输入能力")
@@ -984,12 +915,12 @@ class Overlay:
         heading.addWidget(_tool(FIF.RETURN, "返回", self._back_from_whitelist))
         heading.addWidget(_label("分析白名单", 23, "#24382d", True), 1)
         body.addLayout(heading)
-        body.addWidget(_label("只有勾选的会话会被自动切换并分析；未勾选的会话不调用模型。", 13, _MUTED))
+        body.addWidget(_label("只有勾选的会话会被 WeFlow 只读读取并可用于分析；不会切换微信窗口。", 13, _MUTED))
         card = _Surface()
         box = QVBoxLayout(card)
         box.setContentsMargins(16, 16, 16, 18)
         box.setSpacing(12)
-        box.addWidget(_label("选择要自动分析的微信会话", 16, "#304c3c", True))
+        box.addWidget(_label("选择要只读读取并分析的微信会话", 16, "#304c3c", True))
         self.whitelistCount = _label("", 12, _MUTED)
         box.addWidget(self.whitelistCount)
         self.whitelistRows = QWidget()
@@ -997,7 +928,7 @@ class Overlay:
         self.whitelistRowsLayout.setContentsMargins(0, 0, 0, 0)
         self.whitelistRowsLayout.setSpacing(6)
         box.addWidget(self.whitelistRows)
-        self.whitelistEmpty = _label("还没有识别到会话。可以在下面手动添加会话名。", 12, _MUTED)
+        self.whitelistEmpty = _label("还没有从 WeFlow 读取到会话。可以在下面手动添加会话名。", 12, _MUTED)
         self.whitelistEmpty.setWordWrap(True)
         box.addWidget(self.whitelistEmpty)
         add_row = QHBoxLayout()
@@ -1021,7 +952,7 @@ class Overlay:
         box.addWidget(self.saveWhitelistButton)
         body.addWidget(card)
         body.addWidget(self._hint(
-            "不在白名单里的会话不会被自动切换，也不会生成建议；即使在微信里手动打开查看也不会分析。"
+            "不在白名单里的会话不会被读取，也不会生成建议；即使在微信里手动打开查看也不会分析。"
         ))
         body.addStretch(1)
 
@@ -1184,7 +1115,7 @@ class Overlay:
         current = self.pages.currentWidget()
         if current is not self.radarPage:
             self._radar_back_page = current
-        current_chat = self._chat or self._shown
+        current_chat = self._shown
         names = list(self._known_whitelist_names())
         if (current_chat and current_chat not in names
                 and not settings.is_ignored_chat(current_chat, self.app_key_of())):
@@ -1204,21 +1135,20 @@ class Overlay:
         else:
             self._load_radar_memory("")
             self.radarHeadline.setText("还没有可读取的会话")
-            self.radarStatus.setText("先识别到会话、或在分析白名单中手动添加会话名。")
+            self.radarStatus.setText("先在 WeFlow 中同步会话、或在分析白名单中手动添加会话名。")
             self.radarReport.clear()
 
     def _back_from_radar(self):
         target = self._radar_back_page if self._radar_back_page is not None else self.home
         self.pages.setCurrentWidget(target)
         self.settingsButton.setEnabled(target is not self.settingsPage)
-        self._render_auto_reply()
 
     def _radar_chat_changed(self, *_):
         chat = self._radar_chat()
         self._load_radar_memory(chat)
         if not chat:
             self.radarHeadline.setText("还没有可读取的会话")
-            self.radarStatus.setText("先识别到会话、或在分析白名单中手动添加会话名。")
+            self.radarStatus.setText("先在 WeFlow 中同步会话、或在分析白名单中手动添加会话名。")
             self.radarReport.clear()
             return
         hit = self._radar_cache.get(chat)
@@ -1424,9 +1354,8 @@ class Overlay:
             return
         if self.on_processing_change:
             self.on_processing_change()
-        self._render_auto_reply()
         self._refresh_whitelist_count()
-        self._whitelist_feedback("白名单已保存：" + ("、".join(names) if names else "空（不会自动分析任何会话）"))
+        self._whitelist_feedback("白名单已保存：" + ("、".join(names) if names else "空（不会读取或分析任何会话）"))
 
     def open_whitelist(self):
         current = self.pages.currentWidget()
@@ -1441,7 +1370,6 @@ class Overlay:
         target = self._whitelist_back_page if self._whitelist_back_page is not None else self.home
         self.pages.setCurrentWidget(target)
         self.settingsButton.setEnabled(target is not self.settingsPage)
-        self._render_auto_reply()
 
     def _hint(self, text):
         """设置页字段下面的灰字说明：记下来，紧凑模式一起隐藏。"""
@@ -1776,7 +1704,6 @@ class Overlay:
                                               if value == settings.media_mode()))
         self.visionUploadSwitch.setChecked(settings.vision_upload())
         self.thinkingSwitch.setChecked(settings.thinking())
-        self.autoSwitch.setChecked(settings.auto_switch())
         self.ignoredChatsEdit.setPlainText("\n".join(settings.ignored_chats("wechat")))
         self.updateSwitch.setChecked(settings.check_update())
         self.set_debug_switch(settings.debug_view())  # 屏蔽信号地拨，别在加载时开关一遍窗口
@@ -1857,7 +1784,7 @@ class Overlay:
                           style_text=self.styleEdit.toPlainText().strip(),
                           thinking_on=self.thinkingSwitch.isChecked(),
                           check_update_on=self.updateSwitch.isChecked(),
-                          auto_switch_on=self.autoSwitch.isChecked(),
+                          auto_switch_on=False,
                           ignored_chats_value=self.ignoredChatsEdit.toPlainText().splitlines())
         except Exception:
             log_event("settings.save_failed", level="error", exc_info=True)
@@ -1868,7 +1795,6 @@ class Overlay:
         if self.on_processing_change and (previous_media != current_media or vision_key_changed):
             self.on_processing_change()
         self._load_settings()
-        self._render_auto_reply()
         self._render_targets()  # 开关刚改过，回到首页时这一行该显该藏得重算一次
         ignored = settings.is_ignored_chat(self._shown, self.app_key_of())
         if ignored:
@@ -1879,7 +1805,7 @@ class Overlay:
         self.setupButton.hide()
         if not ignored and not self.cands and not self._busy:
             self._empty_text()
-            self.set_status("设置已就绪，等待新消息", "idle")
+            self.set_status("设置已就绪，需要时点「回复」或「发起聊天」", "idle")
 
     def _logging_changed(self, *_):
         enabled = self.loggingSwitch.isChecked()
@@ -1927,74 +1853,11 @@ class Overlay:
         self.pages.setCurrentWidget(self.home)
         self.settingsButton.setEnabled(True)
 
-    def _fill(self, index):
-        if self._busy or not self._current or index >= len(self.cands):
-            return
-        try:
-            self.on_fill(self.cands[index])
-        except Exception as e:
-            log_event("reply.manual_fill_failed", level="error", exc_info=True, chat=self._shown, candidate_index=index)
-            # 状态栏保持友好文案；真实原因和压缩堆栈进聊天记录，认得出是哪一步炸的
-            import traceback
-            self.set_status("未能填入，请确认聊天窗口可用后重试，或复制回复。", "error")
-            self.log(f"[填入失败] {type(e).__name__}: {e}")
-            self.log(f"[填入失败堆栈] {' '.join(traceback.format_exc().split())[:300]}")
-            return
-        self.set_status("已尝试填入，请确认内容后发送。", "success")
-
-    def _reply(self, index):
-        if self._busy or not self._current or index >= len(self.cands):
-            return
-        if self.on_reply is None:
-            self.set_status("回复功能不可用：请重启助手。", "error")
-            return
-        if self._shown != self._chat:
-            self.set_status("只能直接回复当前正在看的微信会话，请先切回它。", "warning")
-            return
-        text = self.cands[index]
-        answer = QMessageBox.question(
-            self.win, "回复当前会话",
-            f"将通过微信输入框把下面这条回复直接发送给「{self._shown}」：\n\n{text}\n\n确定发送吗？",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-        )
-        if answer != QMessageBox.Yes:
-            return
-        try:
-            ok = bool(self.on_reply(text))
-        except Exception as e:
-            log_event("reply.manual_send_failed", level="error", exc_info=True,
-                      chat=self._shown, candidate_index=index)
-            self.set_status("发送失败，请确认聊天窗口可用后重试。", "error")
-            self.log(f"[回复发送失败] {type(e).__name__}: {e}")
-            return
-        if ok:
-            self.set_status("已发送这条回复。", "success")
-
     def _copy(self, index):
         if self._busy or not self._current or index >= len(self.cands):
             return
         self.app.clipboard().setText(self.cands[index])
         self.set_status("回复已复制，可粘贴并修改。", "success")
-
-    def _capture_toggled(self, on):
-        """用户自己拨的开关：界面先改，再通知父进程去开/停采集。"""
-        self._capture_text(on)
-        if self.on_toggle_capture:
-            self.on_toggle_capture(on)
-
-    def _read_history(self):
-        if self._history_busy or self.on_read_history is None:
-            return
-        self.on_read_history()
-
-    def set_history_busy(self, busy):
-        """主动读取历史期间禁掉重复点击和暂停/恢复，避免滚动到一半切换采集状态。"""
-        self._history_busy = bool(busy)
-        self.readHistoryButton.setEnabled(not busy)
-        self.captureSwitch.setEnabled(not busy)
-        self.readHistoryButton.setToolTip("正在向上读取历史记录…" if busy else
-                                          "向上滚动读取当前会话更早的聊天记录")
-        self._refresh_reply_action()
 
     def set_context_value(self, value):
         self.contextBox.setValue(int(value))
@@ -2004,33 +1867,6 @@ class Overlay:
         self.updateLabel.setText(f"有新版本 v{latest}")
         self.updateLink.setUrl(url)
         self.updateBar.show()
-
-    def set_capture(self, on, reason=""):
-        """父进程回报的状态：只改界面，不回调（不然和父进程来回打架）。reason 为空用默认说明。"""
-        self.captureSwitch.blockSignals(True)
-        self.captureSwitch.setChecked(on)
-        self.captureSwitch.blockSignals(False)
-        self._capture_text(on, reason)
-
-    def _capture_text(self, on, reason=""):
-        """开关状态对应的状态行和空态文案。已有的候选不受影响，暂停了照样能填入/复制。"""
-        configured = settings.has_key()
-        if not on:
-            self.set_status(reason or "采集已暂停，聊天内容不再读取", "warning")
-        elif not settings.analysis_enabled():
-            self.set_status("仅采集模式：正在读取并保存到本地 SQLite", "idle")
-        elif configured:
-            self.set_status("等待新消息", "idle")
-        else:
-            self.set_status("请先在设置中配置模型", "warning")
-        if self._busy or self.cands:  # 正在生成或已有候选时，空态卡片本来就看不见
-            return
-        if not on:
-            self.emptyTitle.setText("采集已暂停")
-            self.emptyHint.setText("聊天内容暂时不再读取。\n打开标题栏的开关，继续接收新消息。")
-            self.setupButton.setVisible(not configured)
-        else:
-            self._empty_text()
 
     def set_busy(self, busy):
         self._busy = busy
@@ -2055,22 +1891,22 @@ class Overlay:
         """空态卡片的默认文案，配好没配好两套说法。"""
         if settings.is_ignored_chat(self._shown, self.app_key_of()):
             self.emptyTitle.setText("当前会话已忽略")
-            self.emptyHint.setText("不自动切换、不生成回复建议、不自动发送。\n你仍可以在微信中手动浏览。")
+            self.emptyHint.setText("不读取、不生成建议、不自动切换、不自动发送。\n你仍可以在微信中手动浏览。")
             self.setupButton.hide()
             return
         if not settings.analysis_enabled():
-            self.emptyTitle.setText("仅采集并保存消息")
-            self.emptyHint.setText("不调用模型，不自动发送。\n需要回复建议时，开启上方的生成建议。")
+            self.emptyTitle.setText("生成建议已关闭")
+            self.emptyHint.setText("仍会从 WeFlow 只读读取白名单会话。\n需要回复建议时，开启上方的生成建议。")
             self.setupButton.hide()
             return
         if self._no_reply_reason:
             self.emptyTitle.setText("本轮无需回复")
-            self.emptyHint.setText(self._no_reply_reason + "\n继续监听，对方有新消息时会重新判断。")
+            self.emptyHint.setText(self._no_reply_reason + "\n需要时可以再点「回复」重新生成。")
             self.setupButton.hide()
             return
         configured = settings.has_key()
-        self.emptyTitle.setText("等待对方的新消息" if configured else "先设置，再开始")
-        self.emptyHint.setText("保持聊天窗口打开。\n收到新消息后，回复建议会出现在这里。"
+        self.emptyTitle.setText("按需生成回复建议" if configured else "先设置，再开始")
+        self.emptyHint.setText("点「回复」按对方最近的消息生成建议，\n点「发起聊天」生成开场白；不会自动发送。"
                                if configured else "配置模型和关系背景，\n让建议更贴近你们的对话。")
         self.setupButton.setVisible(not configured)
 
@@ -2166,16 +2002,6 @@ class Overlay:
             self._history_title()
             self._refresh_reply_action()
 
-    def set_read_state(self, title, read_at, new_count, status):
-        moment = datetime.fromtimestamp(read_at).strftime("%H:%M:%S")
-        text = (f"本地消息已修订 · {moment} · 新增 {new_count} 条" if status == "corrected"
-                else f"识别文本已隔离待确认 · {moment}" if status == "pending"
-                else f"本地已保存 · {moment} · 新增 {new_count} 条" if status == "read"
-                else f"OCR 暂未识别到文本消息 · {moment}")
-        self.read_states[title] = text
-        if title == self._shown:
-            self.readState.setText(text)
-
     def _render_processing(self):
         self.analysisSwitch.blockSignals(True)
         self.analysisSwitch.setChecked(settings.analysis_enabled())
@@ -2192,80 +2018,29 @@ class Overlay:
         if self.on_processing_change:
             self.on_processing_change()
         self._empty_text()
-        self._render_auto_reply()
         self._refresh_reply_action()
-        text = ("仅采集模式：本地读取并保存消息，不调用模型、不自动发送"
-                if not self.analysisSwitch.isChecked() else "生成建议模式：每个会话的自动回复由各自开关决定")
+        text = ("生成建议已关闭：仍只读读取白名单会话，不调用模型"
+                if not self.analysisSwitch.isChecked() else "生成建议已开启：需要时点「回复」或「发起聊天」")
         self.set_status(text, "success")
-
-    def _render_auto_reply(self):
-        app_key = self.app_key_of()
-        config = settings.auto_reply_config(self._shown, app_key)
-        ignored = settings.is_ignored_chat(self._shown, app_key)
-        self.autoPrefix.setText("自动回复")
-        enabled = bool(self._shown) and app_key == "wechat" and not ignored
-        self.autoReplySwitch.blockSignals(True)
-        self.autoReplySwitch.setChecked(config["auto_reply"] if enabled else False)
-        self.autoReplySwitch.blockSignals(False)
-        self.autoReplySwitch.setEnabled(enabled)
-        tooltip = ("当前会话已忽略，不参与自动处理" if ignored
-                   else ("只对当前会话生效；开启后，本会话生成最佳回复会自动点击微信发送按钮。"
-                         if app_key == "wechat" else "当前聊天软件暂未开放自动发送，请先使用手动填入"))
-        self.autoReplySwitch.setToolTip(tooltip)
-
-    def _auto_reply_toggled(self, on):
-        title = self._shown
-        app_key = self.app_key_of()
-        if not title or app_key != "wechat" or settings.is_ignored_chat(title, app_key):
-            self._render_auto_reply()
-            if settings.is_ignored_chat(title, app_key):
-                self.set_status("当前会话已忽略，不参与自动处理", "idle")
-            elif title and app_key != "wechat":
-                self.set_status("当前聊天软件暂未开放自动发送，请先使用手动填入", "warning")
-            return
-        config = settings.auto_reply_config(title, app_key)
-        confirmed = None
-        if on and not config["confirmed"]:
-            answer = QMessageBox.warning(
-                self.win, "开启自动回复",
-                f"开启后，「{title}」生成的最佳回复会覆盖输入框已有文字并直接发送。\n\n"
-                "进入会话前已有的最后一条对方消息也会回复，识别不清楚时会提问确认。\n"
-                "发送时会点击微信右下角的发送按钮，不会模拟回车。是否继续？",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
-            )
-            if answer != QMessageBox.Yes:
-                self._render_auto_reply()
-                return
-            confirmed = True
-        try:
-            settings.set_auto_reply_permission(title, on, app_key=app_key, confirmed=confirmed)
-        except Exception:
-            log_event("settings.auto_reply_save_failed", level="error", exc_info=True, chat=title)
-            self.set_status("自动回复设置保存失败，请检查配置文件是否可写。", "error")
-            self._render_auto_reply()
-            return
-        if self.on_processing_change:
-            self.on_processing_change()
-        self.set_status(f"「{title}」自动回复已{'开启' if on else '关闭'}",
-                        "warning" if on else "success")
 
     def current_chat(self):
         """界面上正在看的会话（不一定是微信当前开着的那个）。"""
         return self._shown
 
-    def set_chat(self, title):
-        """微信切到了哪个会话：登记进下拉框并自动跟过去，不触发用户选择的回调。"""
-        if not title:
-            return
-        browsing = self._shown != self._chat  # 正看着的就是它、但之前是「浏览中」：也得重画，把填入放开
-        self._chat = title
-        self._add_chat(title)
-        if title != self._shown or browsing:
-            self.chatBox.blockSignals(True)
-            self.chatBox.setCurrentIndex(self.chatBox.findText(title))
-            self.chatBox.blockSignals(False)
-            self._switch_to(title)
-        self._follow_text()
+    def set_chats(self, titles):
+        """只读数据源给出的会话列表；不操作微信，也不替用户切换聊天窗口。"""
+        titles = [str(title) for title in titles if title]
+        current = self._shown
+        self.chatBox.blockSignals(True)
+        self.chatBox.clear()
+        self.chatBox.addItems(titles)
+        if current in titles:
+            self.chatBox.setCurrentIndex(titles.index(current))
+        else:
+            self.chatBox.setCurrentIndex(-1)
+        self.chatBox.blockSignals(False)
+        if current not in titles:
+            self._switch_to(titles[0] if titles else "")
 
     def _add_chat(self, title):
         """新会话自动进下拉框；addItem 添第一条时会自己选中，别让它触发切换。"""
@@ -2446,14 +2221,12 @@ class Overlay:
             self.hers.pop(chat, None)
             self.last_who.pop(chat, None)
             self.unanswered.pop(chat, None)
-            self.read_states.pop(chat, None)
             self.feed.clear()
             self.context.hide()
-            self.readState.setText("消息读取后自动保存到本地 SQLite")
             self._refresh_memory_reminder()
             self.invalidate_replies()
             self.set_status(
-                "已删除该会话的本地记录；若聊天仍开着，之后的新画面会重新采集", "success")
+                "已删除该会话的旧助手缓存；微信和 WeFlow 原始数据未受影响", "success")
             self._refresh_reply_action()
 
     def _clear_all_history(self):
@@ -2470,11 +2243,9 @@ class Overlay:
             self.hers.clear()
             self.last_who.clear()
             self.unanswered.clear()
-            self.read_states.clear()
             self.counts.clear()
             self.feed.clear()
             self.context.hide()
-            self.readState.setText("消息读取后自动保存到本地 SQLite")
             self.invalidate_replies()
             self._refresh_memory_reminder()
             self.set_status("已清空本机全部聊天记录；微信与 WeFlow 的原始数据未受影响", "success")
@@ -2511,9 +2282,8 @@ class Overlay:
         analysis_on = settings.analysis_enabled()
         ignored = bool(title) and settings.is_ignored_chat(title, app_key)
         whitelisted = bool(title) and settings.auto_reply_enabled(title, app_key)
-        is_current = bool(title) and title == self._chat
-        can = bool(title) and analysis_on and not ignored and whitelisted and is_current
-        idle = not self._busy and not self._history_busy
+        can = bool(title) and analysis_on and not ignored and whitelisted
+        idle = not self._busy
         who = self.last_who.get(title, "") if title else ""
         pending = self.unanswered.get(title, 0) if title else 0
         self.replyNowButton.setEnabled(can and idle and who == "her")
@@ -2526,8 +2296,6 @@ class Overlay:
             note, color = "当前会话已忽略，不参与分析。", _MUTED
         elif not whitelisted:
             note, color = "当前会话不在分析白名单：不会自动分析，也不生成回复。", _MUTED
-        elif not is_current:
-            note, color = "正在浏览别的会话，只看不填；切回当前会话后才能回复或发起聊天。", _MUTED
         elif who == "her":
             note = (f"检测到对方有 {pending} 条未回的消息：点「回复」生成建议，"
                     "或点「发起聊天」换个开头。")
@@ -2551,7 +2319,6 @@ class Overlay:
     def _switch_to(self, title):
         """换正在看的会话：记录、对方最近说、条数、上次的建议一起换过去。"""
         self._shown = title
-        self.readState.setText(self.read_states.get(title, "消息读取后自动保存到本地 SQLite"))
         self.feed.clear()
         for line in self.feeds.get(title, []):
             self.feed.appendPlainText(line)
@@ -2564,7 +2331,6 @@ class Overlay:
         self._follow_text()
         self._load_chat_relationship(title)
         self._load_chat_target_relationship(title)
-        self._render_auto_reply()
         self._render_targets()
         self._refresh_memory_reminder()
         self.show_cached(self.result_of(title) if self.result_of else None)
@@ -2635,12 +2401,8 @@ class Overlay:
         if self.on_target_change:
             self.on_target_change(self._shown, name)
 
-    def at_prefix_enabled(self):
-        """填入时要不要带「@名字 」前缀（只记在界面上，不落盘）。"""
-        return self.atCheck.isChecked()
-
     def _follow_text(self):
-        self.chatFollow.setText(("跟随" if self._shown == self._chat else "浏览中") if self._chat else "")
+        self.chatFollow.setText("")
 
     def show_cached(self, result):
         """把某个会话上次的结果放回界面；没有就回到空态。浏览别的会话时只给看不给填——
@@ -2661,9 +2423,8 @@ class Overlay:
             self.context.hide()
             self.targetRow.hide()
             self.set_status("当前会话已忽略，不参与自动处理", "idle")
-        elif self._shown != self._chat:
-            self.invalidate_replies()
-            self.set_status(f"正在浏览「{self._shown}」，只看不填；切回这个会话才能用。")
+        elif not self._shown:
+            self.set_status("请先在会话列表选择要查看的会话。", "idle")
 
     def show(self, result):
         """按推荐顺序展示，按钮始终绑定 candidates 的原始索引。"""
@@ -2725,7 +2486,7 @@ class Overlay:
         if no_reply:
             self.set_status(self._no_reply_reason, "success")
         elif opener and self.cands:
-            self.set_status("已生成主动开场建议，选一条发送或填入", "success")
+            self.set_status("已生成主动开场建议，选一条复制后自行发送", "success")
         elif self.cands and not ranking_valid:
             self.set_status("排序不可用，第一条候选将作为默认选项", "warning")
         elif self.cands and result.get("fallback_used"):

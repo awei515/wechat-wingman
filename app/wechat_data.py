@@ -2,7 +2,7 @@
 """只读适配器：从本机 WeFlow CLI 取真实消息时间、朋友圈缓存和本人发言样本。
 
 WeFlow CLI 是外部工具，路径可通过 WEFLOW_CLI 覆盖；本模块不写微信数据库。
-任何失败都以 WeFlowError 抛给调用方，调用方决定是否降级，不影响实时 OCR 采集。
+任何失败都以 WeFlowError 抛给调用方，调用方决定是否降级；本模块不截图、不操作微信。
 """
 from __future__ import annotations
 
@@ -182,6 +182,39 @@ def fetch_chat(title: str, limit: int = 120, timeout: float = 45.0) -> dict:
         "talker": str(data.get("talker") or name),
         "messages": _normalise_messages(data.get("messages") or []),
     }
+
+
+def fetch_sessions(limit: int = 100, timeout: float = 45.0) -> list[dict]:
+    """Return local-only session metadata from WeFlow (never mutates WeChat)."""
+    count = max(1, min(int(limit), 200))
+    data = _run_json(["sessions", "-n", str(count), "--json"], timeout=timeout)
+    if not isinstance(data, dict):
+        raise WeFlowError("WeFlow 没有返回可用的会话列表。")
+    result: list[dict] = []
+    for item in data.get("sessions") or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("displayName") or item.get("username") or "").strip()
+        if not name:
+            continue
+        try:
+            unread = int(item.get("unreadCount") or 0)
+        except (TypeError, ValueError):
+            unread = 0
+        try:
+            stamp = float(item.get("sortTimestamp") or item.get("lastTimestamp") or 0)
+        except (TypeError, ValueError):
+            stamp = 0.0
+        username = str(item.get("username") or "")
+        result.append({
+            "title": name,
+            "username": username,
+            "kind": "group" if username.endswith("@chatroom") else "private",
+            "unread": max(0, unread),
+            "summary": " ".join(str(item.get("summary") or "").split())[:120],
+            "time": stamp,
+        })
+    return result
 
 
 def fetch_messages(title: str, limit: int = 120, timeout: float = 45.0) -> list[dict]:

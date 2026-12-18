@@ -1,226 +1,122 @@
 # -*- coding: utf-8 -*-
-"""子进程：截图 → 定位消息区 → OCR 头部会话名和消息 → 按会话去重，全在这边跑。
-一次 OCR 250~800ms，放父进程的 Qt 主线程界面就僵了。
-只往队列里丢纯 tuple/str（底色 bg 是 numpy，留在这边不过队列）。帧全程内存，绝不落盘。"""
-import ctypes
+"""只读数据读取子进程。
+
+本进程只通过 WeFlow CLI 读取白名单会话的消息和会话元数据，不截图、不 OCR、
+不移动鼠标、不激活或操作微信窗口。父进程通过队列接收数据并负责界面分析。
+"""
+import os
 import time
 import traceback
 
-import numpy as np
-
-from app import chatapps, settings
-from app.capture import Capture, UnreadTracker, chat_area, switch_debug, unminimize
-from app.history_reader import HistoryError, read_history
-from app.ocr import Reader, read_session_name, read_title, similar
-from app.message_store import MessageStore
-from app.media import encode_crop
+from app import settings, wechat_data
 from core.diagnostics import configure_logging, log_event, redact_text
 
-
-def _err(q, **fields):
-    """异常压成一行发给父进程，子进程的 stderr 一般没人看得见。"""
-    log_event("capture.frame_failed", level="error", exc_info=True, **fields)
-    q.put(("status", redact_text(" ".join(traceback.format_exc().split())[-200:])))
+DEFAULT_POLL_INTERVAL = 5.0
 
 
-def _packet(full, area, title, reader, lines, unread):
-    """调试视图的一帧：整帧缩到长边 ≤1100 再走队列（原帧 2560 宽裸传要 20MB），只在内存里传，不落盘。
-    整数步长切片够用，不引新依赖；框和坐标照发原始值，画的那边按 scale 折算。"""
-    k = max(1, -(-max(full.shape[:2]) // 1100))
-    small = np.ascontiguousarray(full[::k, ::k])
-    return {"w": small.shape[1], "h": small.shape[0], "rgb": small.tobytes(), "scale": k,
-            "area": tuple(int(v) for v in area[:4]) if area else None,
-            "pane_top": int(area[5]) if area else 0, "title": title,
-            "boxes": reader.last_boxes if reader else [],
-            "unread": [item["box"] for item in unread],
-            "lines": [(w, n, t) for w, n, t, _ in lines],
-            "ocr_ms": reader.last_ms if reader else 0, "ts": time.time()}
+def _signature(messages):
+    if not messages:
+        return (0, None)
+    tail = tuple(
+        (item.get("id"), item.get("time"), item.get("is_send"), str(item.get("text") or "")[:80])
+        for item in messages[-3:]
+    )
+    return (len(messages), tail)
 
 
-def run(q, hwnd, enabled, debug_on, app_key=None, read_requested=None, log_queue=None, logging_control=None,
-        history_requested=None):
-    """enabled 置位=采集，清掉=暂停。暂停时停掉 WGC 会话（Windows 那圈黄色采集边框也跟着没了），
-    恢复时重开一个；readers 一直留着，去重状态不丢，恢复后不会把屏幕上的旧消息再报一遍。
-    debug_on 置位才往队列里送整帧（一帧 2~3MB），关着一点额外活都不干。"""
+def _message_for_error(error):
+    text = redact_text(" ".join(str(error).split())) or type(error).__name__
+    lower = text.lower()
+    if ("read_failed" in lower or "talker_resolution" in lower
+            or "密钥" in text or "key" in lower or "decrypt" in lower):
+        return text + "（如果是微信刚升级或刚启动，请先运行 weflow-cli dbkey --scan --save --time-budget 25 后重试）"
+    return text
+
+
+def _whitelist():
+    names = []
+    for title in settings.whitelist_chats("wechat"):
+        if not isinstance(title, str):
+            continue
+        name = settings.normalize_chat_title(title)
+        if name and not settings.is_ignored_chat(name, "wechat") and name not in names:
+            names.append(name)
+    return names
+
+
+def run(q, stop_event, log_queue=None, logging_control=None, interval=None):
+    """轮询白名单会话；数据变化时向父进程发送只读快照。"""
     if log_queue is not None:
         configure_logging(log_queue, worker=True, enabled=settings.logging_enabled(),
                           level=settings.logging_level(), control=logging_control)
-    ctypes.windll.user32.SetProcessDPIAware()
-    app = chatapps.get(app_key)
-    switch_debug("worker_started", hwnd=hwnd, app=app.key)
-    cap = None
     try:
-        store = MessageStore(settings.message_db_path())
-    except Exception:
-        log_event("storage.open_failed", level="error", exc_info=True, app=app.key)
-        q.put(("dead", "本地消息数据库无法打开，请检查程序目录的写入权限"))
-        enabled.clear()
-        return
-    title_confirmed = False
-    readers = {}  # {会话名: Reader}，一个会话一套去重状态
-    title, raw_title, head = "", "", None  # 当前会话名 / 上一帧的头部像素
-    unread_tracker = UnreadTracker(read_name=lambda full, area, badge: read_session_name(full, area, badge, app))
-    last_area = None  # 上次发给父进程的 4 元组，变了才再发一次
-    last_chat = None
-    dispatched_media = set()
-    media_config = None
-    warned = False  # 消息区识别失败是否已经报过，拖窗口时别每帧刷一条
-    while True:
-        if not enabled.is_set():
-            if cap is not None:
-                cap.stop()
-                cap = None
-                log_event("capture.paused", app=app.key)
-                q.put(("paused",))
-            enabled.wait()
-            continue
-        if cap is None:
-            try:
-                cap = Capture(hwnd)
-            except Exception as e:
-                log_event("capture.start_failed", level="error", exc_info=True, hwnd=hwnd)
-                q.put(("dead", "无法开始采集：" + (redact_text(" ".join(str(e).split())[:120]) or type(e).__name__)))
-                enabled.clear()  # 自己清掉，下一圈就去等着，别一秒重试几十次
-                continue
-            head = last_chat = None
-            dispatched_media.clear()
-            log_event("capture.resumed", app=app.key, hwnd=hwnd)
-            q.put(("resumed",))
-        if not cap.alive():
-            break
+        poll = float(interval if interval is not None
+                     else os.environ.get("WECHAT_WINGMAN_POLL_INTERVAL", DEFAULT_POLL_INTERVAL))
+    except (TypeError, ValueError):
+        poll = DEFAULT_POLL_INTERVAL
+    poll = max(1.0, min(60.0, poll))
+    signatures = {}
+    last_error = ""
+    log_event("reader.started", interval=poll)
+    while not stop_event.is_set():
+        started = time.monotonic()
+        titles = []
         try:
-            unminimize(hwnd)
-            if history_requested is not None and history_requested.is_set():
-                history_requested.clear()
-                if not title or not title_confirmed:
-                    q.put(("history_error", title, "当前会话尚未识别清楚，无法读取历史"))
-                else:
-                    try:
-                        reader = readers.get(title)
-                        if reader is None:
-                            raise HistoryError("当前会话还没有可用的文字读取器")
-                        saved, scanned, pages, stopped, warning = read_history(
-                            cap, hwnd, reader, app, title, store,
-                            progress=lambda page_count, count: q.put(
-                                ("history_progress", title, page_count, count)))
-                        log_event("history.read", app=app.key, chat=title, saved=len(saved),
-                                  scanned=scanned, pages=pages, stopped=stopped, warning=warning)
-                        q.put(("history_done", title, saved, scanned, pages, stopped, warning))
-                    except HistoryError as e:
-                        log_event("history.failed", level="warning", app=app.key, chat=title,
-                                  reason=redact_text(str(e)))
-                        q.put(("history_error", title, redact_text(str(e))))
-                    except Exception as e:
-                        log_event("history.failed", level="error", app=app.key, chat=title,
-                                  exc_info=True)
-                        q.put(("history_error", title,
-                               redact_text(" ".join(str(e).split())[:160]) or type(e).__name__))
-                last_chat = None  # 回到底部后强制重读一帧正常快照
-                continue
-            requested = read_requested is not None and read_requested.is_set()
-            full = cap.snapshot() if requested else cap.settled()
-            if full is not None:
-                if requested:
-                    read_requested.clear()
-                reader, lines, unread = None, [], []  # 调试视图要用，消息区没认出来时就是空的
-                dpi_scale = max(1.0, (ctypes.windll.user32.GetDpiForWindow(hwnd) or 96) / 96.0)
-                area = chat_area(full, header_h=int(round(60 * dpi_scale)))  # 每次停稳都重算：拖完窗口微信布局会晚一拍才铺好，只按尺寸变化算一次会锁死
-                if area is None:
-                    if not warned:
-                        log_event("capture.area_unrecognized", level="warning", frame_shape=full.shape)
-                        q.put(("status", "消息区认不出来（窗口太小？）"))
-                        warned = True
-                else:
-                    warned = False
-                    cap.area = area  # 采集线程拿它做 diff
-                    x0, y0, x1, y1, bg, y_pane = area
-                    rect = (x0, y0, x1, y1)
-                    if rect != last_area:
-                        q.put(("area", rect))
-                        last_area, last_chat = rect, None
-                        unread_tracker = UnreadTracker(read_name=lambda full, area, badge: read_session_name(full, area, badge, app))
-                    if app.key == "wechat":
-                        unread_tracker.scale = dpi_scale
-                        unread, events = unread_tracker.update(full, area)
-                        q.put(("unread_state", unread))
-                        for event in events:
-                            q.put(("unread", event))
-                    crop = full[y_pane:y0, x0:x1]  # 头部：会话名在这里
-                    if requested or head is None or not np.array_equal(crop, head):  # 名字没动就别白跑一次 OCR
-                        head = crop
-                        raw_name = read_title(crop, app)
-                        title_confirmed = bool(raw_name)
-                        if not title_confirmed:
-                            head = None
-                        switch_debug("header_title", raw_title=raw_name,
-                                     area=rect, frame_shape=full.shape)
-                        # OCR 抖一下（「小分队」↔「小分认」）不能分裂出一个新会话
-                        name = (raw_name if settings.is_ignored_chat(raw_name, app.key)
-                                else next((k for k in readers if similar(k, raw_name)), raw_name)) if raw_name else ""
-                        # ponytail: 认不出就沿用上次；开头就认不出给个占位名，总比把消息全丢了强
-                        name = name or title or "当前会话"
-                        next_raw = raw_name or raw_title or name
-                        if name != title or next_raw != raw_title:
-                            title, raw_title = name, next_raw
-                            last_chat = None
-                            dispatched_media.clear()
-                            q.put(("chat", title, raw_title))
-                    if (settings.is_ignored_chat(raw_title, app.key)
-                            or settings.is_ignored_chat(title, app.key)):
-                        if debug_on.is_set():
-                            q.put(("debug", _packet(full, area, title, reader, lines, unread)))
-                        continue
-                    initial = title not in readers
-                    reader = readers.setdefault(title, Reader(app))
-                    chat_pixels = full[y0:y1, x0:x1]
-                    if requested or last_chat is None or not np.array_equal(chat_pixels, last_chat):
-                        lines = reader.read(chat_pixels, bg)
-                        visible = [(who, name, text) for who, name, text, _ in lines]
-                        latest = cap.latest
-                        if latest is not None and not np.array_equal(crop, latest[y_pane:y0, x0:x1]):
-                            log_event("ocr.discarded", level="warning", chat=title,
-                                      reason="识别期间会话标题变化，重新读取")
-                            head = last_chat = None
-                            if read_requested is not None:
-                                read_requested.set()
-                            continue
-                        media = getattr(reader, "last_media", [])
-                        media = media if isinstance(media, list) else []
-                        config = (settings.media_mode(), settings.vision_upload(), settings.analysis_enabled())
-                        if config != media_config:
-                            dispatched_media.clear()
-                            media_config = config
-                        vision = (config[1] and config[0] != "ocr" and config[2]
-                                  and (not settings.auto_switch() or settings.auto_reply_config(raw_title, app.key)["enabled"]))
-                        snapshot = store.record_snapshot(app.key, title, raw_title, visible, rect,
-                                                         reader.last_ms, title_confirmed, media=media, vision=vision)
-                        snapshot["media_jobs"] = [job for job in snapshot["media_jobs"]
-                                                  if job["message_id"] not in dispatched_media]
-                        for job in snapshot["media_jobs"]:
-                            job["image"] = encode_crop(job.pop("pixels"))
-                            job.pop("rect", None)
-                        for item in media:
-                            item.pop("pixels", None)
-                        snapshot["initial"] = initial or snapshot["baseline"]
-                        log_event("snapshot.saved", app=app.key, chat=title, raw_chat=raw_title,
-                                  title_confirmed=title_confirmed, ocr_ms=reader.last_ms,
-                                  visible_count=len(visible), new_count=len(snapshot["new"]),
-                                  latest_id=snapshot.get("latest_id"), status=snapshot["status"],
-                                  corrected=snapshot.get("corrected", False),
-                                  discontinuous=snapshot.get("discontinuous", False),
-                                  media_job_count=len(snapshot["media_jobs"]), requested=requested)
-                        q.put(("snapshot", snapshot))
-                        dispatched_media.update(job["message_id"] for job in snapshot["media_jobs"])
-                        last_chat = chat_pixels if visible and title_confirmed else None
-                if debug_on.is_set():
-                    q.put(("debug", _packet(full, area, title, reader, lines, unread)))
+            titles = _whitelist()
         except Exception:
-            _err(q, chat=title, raw_chat=raw_title, app=app.key)  # 一帧出错不退出
-        time.sleep(0.05)
-    store.close()
-    log_event("capture.stopped", level="warning", app=app.key, hwnd=hwnd)
-    q.put(("dead", "采集停了（聊天窗口关了？）"))
-    try:
-        cap.wait()  # 采集线程若是报错死的，这里把错抛出来
-    except Exception:
-        _err(q)
+            log_event("reader.whitelist_failed", level="warning", exc_info=True)
+
+        sessions = []
+        errors = []
+        if titles:
+            try:
+                by_title = {item["title"]: item for item in wechat_data.fetch_sessions(limit=100)}
+                for title in titles:
+                    sessions.append(by_title.get(title) or {
+                        "title": title, "username": "", "kind": "private",
+                        "unread": 0, "summary": "", "time": 0.0,
+                    })
+            except Exception as error:
+                log_event("reader.sessions_failed", level="warning", exc_info=True,
+                          error_type=type(error).__name__)
+                errors.append(str(error))
+                sessions = [{
+                    "title": title, "username": "", "kind": "private",
+                    "unread": 0, "summary": "", "time": 0.0,
+                } for title in titles]
+            q.put(("sessions", sessions))
+
+            for title in titles:
+                if stop_event.is_set():
+                    break
+                try:
+                    data = wechat_data.fetch_chat(title, limit=120)
+                    messages = data.get("messages") or []
+                    signature = _signature(messages)
+                    if signatures.get(title) != signature:
+                        signatures[title] = signature
+                        q.put(("chat", title, {
+                            "talker": data.get("talker") or title,
+                            "messages": messages,
+                        }))
+                except Exception as error:
+                    log_event("reader.chat_failed", level="warning", chat=title,
+                              error_type=type(error).__name__)
+                    errors.append(f"{title}：{str(error)}")
+        else:
+            q.put(("sessions", []))
+
+        if errors:
+            message = _message_for_error(errors[0])
+            if message != last_error:
+                q.put(("reader", {"ok": False, "message": message}))
+                last_error = message
+        elif last_error:
+            q.put(("reader", {"ok": True, "message": "只读读取中（WeFlow）"}))
+            last_error = ""
+
+        elapsed = time.monotonic() - started
+        if elapsed < poll:
+            stop_event.wait(poll - elapsed)
+    log_event("reader.stopped")
+    q.put(("reader_stopped",))

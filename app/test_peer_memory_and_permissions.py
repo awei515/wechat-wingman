@@ -1,9 +1,7 @@
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
-from app import message_store, settings, wechat_data
+from app import settings, wechat_data
 from core.keyinfo import extract_key_info, merge_key_info
 
 
@@ -123,38 +121,6 @@ class WeFlowPagingTests(unittest.TestCase):
         self.assertEqual([item["text"] for item in data["messages"]], ["A", "B", "C"])
         self.assertEqual(calls[0][calls[0].index("-o") + 1], "0")
         self.assertEqual(calls[1][calls[1].index("-o") + 1], "2")
-
-
-class DeleteLocalHistoryTests(unittest.TestCase):
-    def test_delete_conversation_removes_local_records_only(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        path = Path(directory.name) / "messages.sqlite3"
-        store = message_store.MessageStore(path)
-        self.addCleanup(store.close)
-        visible = [("her", None, "你好"), ("me", None, "嗯")]
-        store.record_snapshot("wechat", "甲", "甲", visible, (0, 0, 100, 100))
-        store.save_archived_history("wechat", "甲", [("her", None, "更早")])
-        self.assertTrue(store.history("wechat", "甲"))
-        self.assertTrue(store.archived_history("wechat", "甲"))
-        self.assertTrue(store.delete_conversation("wechat", "甲"))
-        self.assertEqual(store.history("wechat", "甲"), [])
-        self.assertEqual(store.archived_history("wechat", "甲"), [])
-        self.assertFalse(store.delete_conversation("wechat", "甲"))
-
-    def test_delete_all_removes_every_conversation_and_archive(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        store = message_store.MessageStore(Path(directory.name) / "messages.sqlite3")
-        self.addCleanup(store.close)
-        for title in ("甲", "乙"):
-            store.record_snapshot("wechat", title, title, [("her", None, "你好")], (0, 0, 100, 100))
-            store.save_archived_history("wechat", title, [("her", None, "更早")])
-        self.assertEqual(store.delete_all(), 2)
-        self.assertEqual(store.delete_all(), 0)
-        self.assertEqual(store.conversations("wechat"), [])
-        self.assertEqual(store.history("wechat", "甲"), [])
-        self.assertEqual(store.archived_history("wechat", "乙"), [])
 
 
 if __name__ == "__main__":

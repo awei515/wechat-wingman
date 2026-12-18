@@ -4,9 +4,8 @@
 
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-# Some machines restrict synthetic input (needed to click WeChat's send button)
-# when Python runs from a non-system drive. Prefer the venv installed by
-# install.ps1 under LOCALAPPDATA; a project .venv remains a supported fallback.
+# Prefer the venv installed by install.ps1 under LOCALAPPDATA; a project .venv
+# remains a supported fallback. The app never sends synthetic input to WeChat.
 $venvCandidates = @()
 if ($env:WECHAT_WINGMAN_VENV) { $venvCandidates += $env:WECHAT_WINGMAN_VENV }
 if ($env:LOCALAPPDATA) { $venvCandidates += (Join-Path $env:LOCALAPPDATA 'WeChatWingman\venv') }
@@ -112,13 +111,13 @@ try {
             continue
         }
 
-        # Let WeChat finish opening/restoring its main window before capture starts.
+        # Let WeChat finish opening its main window before the reader starts.
         Start-Sleep -Seconds 3
         if (-not (Get-WeChatWindowProcess)) {
             continue
         }
 
-        # Only one app instance should own the capture worker.
+        # Only one app instance should own the read-only worker.
         $existing = Get-LocalAppProcessIds
         if ($existing.Count -gt 0) {
             Write-WatcherLog "stopping pre-existing WeChat Wingman instance(s): $($existing -join ',')"
@@ -172,7 +171,7 @@ try {
                 Stop-ProcessTree @([int]$ourApp.Id)
             }
         }
-        # Also clear a possibly orphaned capture worker.
+        # Also clear a possibly orphaned read-only worker.
         $leftovers = Get-LocalAppProcessIds
         if ($leftovers.Count -gt 0) {
             Stop-ProcessTree $leftovers
