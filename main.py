@@ -14,7 +14,7 @@ import time
 import traceback
 from collections import deque
 
-from app import settings, update, wechat_data, worker
+from app import settings, update, wechat_data, wechat_input, worker
 from app import sherlock_lookup
 from app.message_store import align_messages
 from app.overlay import Overlay
@@ -444,6 +444,14 @@ def manual_reply(title):
     return started
 
 
+def fill_reply(text, title):
+    """用户点「填入」：只写微信当前会话输入框，不发送、不切会话。"""
+    ok, message = wechat_input.fill_wechat_input(text, title)
+    log_event("reply.manual_fill", level="info" if ok else "warning",
+              chat=title or "", ok=ok, text_length=len(str(text or "")))
+    return ok, message
+
+
 def start_chat(title):
     """用户点「发起聊天」：根据最近聊天、朋友圈、关键信息和目标关系生成主动开场。"""
     title = str(title or "").strip()
@@ -802,6 +810,7 @@ if __name__ == "__main__":
                  known_chats_of=known_wechat_chats,
                  on_delete_local=delete_local_chat,
                  on_generate=manual_reply, on_start_chat=start_chat,
+                 on_fill=fill_reply,
                  on_clear_all=clear_all_local_history,
                  on_chat_opened=on_chat_opened)
     sync_overlay_chats()

@@ -2,6 +2,12 @@
 
 ## 未发布（2026-12-18）
 
+### 候选「填入」按钮
+
+- 回复/开场候选卡片新增「填入」按钮：用户主动点击时，通过 Windows UI Automation 找到微信当前聊天输入框，并仅在微信当前会话标题与悬浮窗选中会话一致时，把候选追加到原有草稿并写回；不发送、不切换会话、不移动鼠标、不激活窗口。
+- 输入框不可用、只读、会话标题不一致或回读校验失败时会拒绝填入并提示，避免把候选串到别的聊天；原有草稿会保留并另起一行追加。
+- 新增 `app/wechat_input.py`、`uiautomation` 运行依赖和 14 项填入逻辑测试；README、ARCHITECTURE、PRIVACY、TROUBLESHOOTING、REFERENCES、NOTICE 同步说明这条边界。
+
 ### 自动 Sherlock 公开账号检索
 
 - 新增 `app/sherlock_lookup.py` 与 `sherlock-project` 依赖：首次打开一个白名单私聊会话时，后台按会话显示名运行一次 Sherlock，结果以可点击链接显示在悬浮窗中，群聊自动跳过。
@@ -13,7 +19,7 @@
 
 - **移除截图、OCR、鼠标/键盘模拟与窗口激活**：删除 `app.capture`、`app.ocr`、`app.ocr_windows`、`app.fill`、`app.history_reader`、`app.debugwin`、`app.chatapps`、`app.media` 及旧探针/预览工具；不再随应用安装 RapidOCR、onnxruntime、windows-capture、winsdk。
 - **聊天数据只从 WeFlow 只读读取**：数据子进程按白名单轮询 `fetch_sessions` 和 `fetch_chat`，主进程不再自动切换会话、不再检测可见窗口，也不会抢占鼠标。
-- **移除自动回复能力**：用户需在悬浮窗里选择会话并主动点击「回复」或「发起聊天」；候选文本由用户自行复制发送。移除自动发送、自动填充和 OCR 相关界面。
+- **移除自动回复能力**：用户需在悬浮窗里选择会话并主动点击「回复」或「发起聊天」；候选文本由用户自行复制或手动填入后发送（手动「填入」见本页顶部）。移除自动发送、自动化填充和 OCR 相关界面。
 - **清理旧版缓存**：不再创建聊天 SQLite；旧的 `messages.sqlite3` 可通过设置页清理，不影响当前配置、微信或 WeFlow 数据。
 - 新增 WeFlow 会话轮询去重、只读错误提示与逐会话刷新。
 - 重写 README、ARCHITECTURE、PRIVACY、TROUBLESHOOTING 与 CHANGELOG，使其与只读实现一致。

@@ -20,13 +20,14 @@
 | ChatLab/ChatLab | 聊天记录分析与外部 Agent / skill 的数据边界参考（技能侧参考，主程序不直接调用） | https://github.com/ChatLab/ChatLab |
 | ZhenyuanPAN822/relationship-candlestick-lab | 关系趋势可视化的可选探索参考（仅技能方法参考，主程序未集成） | https://github.com/ZhenyuanPAN822/relationship-candlestick-lab |
 
-## 只读数据与运行依赖
+## 数据与运行依赖
 
 | 项目 | 用途 | 地址 |
 | --- | --- | --- |
 | zhuobichen/weflow-cli | 必需的运行时 CLI；本应用通过它只读获取会话、消息和缓存朋友圈，不随本仓库分发 | https://github.com/zhuobichen/weflow-cli |
 | hicccc77/WeFlow | WeFlow 数据工具生态与本地数据管理参考；微信数据库与密钥由 WeFlow 自行管理 | https://github.com/hicccc77/WeFlow |
 | sherlock-project/sherlock | 公开账号检索运行时依赖（通过 pip 安装）；用户首次打开白名单私聊时按会话显示名检索一次公开站点，可关闭，不用于自动确认身份 | https://github.com/sherlock-project/sherlock |
+| yinkaisheng/Python-UIAutomation-for-Windows | Windows UI Automation 封装（pip 包 uiautomation）；仅用于用户点击「填入」时定位微信当前会话输入框并写入候选，不发送、不切换会话 | https://github.com/yinkaisheng/Python-UIAutomation-for-Windows |
 
 ## 早期调研（未直接集成代码）
 

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""浅色置顶回复助手：只读 WeFlow、按需生成建议，不自动操作微信。"""
+"""浅色置顶回复助手：只读 WeFlow、按需生成建议；填入只在用户点击时写入当前输入框。"""
 import html
 import os
 import sys
@@ -204,31 +204,39 @@ class _ReplyCard(_Surface):
         box.addWidget(self.text)
         bottom = QHBoxLayout()
         bottom.addStretch(1)
-        self.copyTextButton = (PrimaryPushButton if recommended else PushButton)("复制", self)
+        self.copyTextButton = PushButton("复制", self)
         self.copyTextButton.setAccessibleName(f"复制{'推荐' + kind if recommended else f'{kind} {number}'}")
         self.copyTextButton.setToolTip("复制到剪贴板，由你修改并自行发送")
         self.copyTextButton.clicked.connect(lambda: owner._copy(index))
         bottom.addWidget(self.copyTextButton)
+        self.fillButton = (PrimaryPushButton if recommended else PushButton)("填入", self)
+        self.fillButton.setAccessibleName(f"填入{'推荐' + kind if recommended else f'{kind} {number}'}")
+        self.fillButton.setToolTip("填入微信当前聊天输入框，不发送；需微信当前打开这个会话")
+        self.fillButton.clicked.connect(lambda: owner._fill(index))
+        bottom.addWidget(self.fillButton)
         box.addLayout(bottom)
         self.set_compact(owner._compact)
 
     def set_available(self, enabled):
         self.copyTextButton.setEnabled(enabled)
+        self.fillButton.setEnabled(enabled)
         self.copyButton.setEnabled(enabled)
 
     def set_compact(self, compact):
         self.box.setContentsMargins(12, 8, 12, 8) if compact else self.box.setContentsMargins(16, 12, 16, 12)
         self.copyTextButton.setMinimumWidth(64 if compact else 76)
+        self.fillButton.setMinimumWidth(64 if compact else 76)
 
 
 class Overlay:
     def __init__(self, on_target_change=None, result_of=None, on_toggle_debug=None, app_key_of=None,
                  on_processing_change=None, on_logging_change=None, known_chats_of=None,
                  on_delete_local=None, on_generate=None, on_start_chat=None, on_clear_all=None,
-                 on_chat_opened=None):
+                 on_chat_opened=None, on_fill=None):
         """result_of(会话名) → 那个会话上次的结果或 None；切着看别的会话时用它把旧结果放回来。
         on_target_change(会话名, 人名) → 用户在群里挑了回复对象。
-        on_toggle_debug(开不开) → 开关调试视图那个独立窗口。"""
+        on_toggle_debug(开不开) → 开关调试视图那个独立窗口。
+        on_fill(候选文本, 会话标题) → (是否成功, 提示)；用于手动填入当前微信输入框。"""
         self.app = QApplication.instance() or QApplication([])
         setTheme(Theme.LIGHT)
         setThemeColor(_GREEN, save=False)
@@ -244,6 +252,7 @@ class Overlay:
         self.on_generate = on_generate
         self.on_start_chat = on_start_chat
         self.on_chat_opened = on_chat_opened
+        self.on_fill = on_fill
         self._sherlock = {}
         self._resize_ready = False
         self._resize_timer = QTimer(self.win if hasattr(self, "win") else self.app)
@@ -339,7 +348,7 @@ class Overlay:
         self._refresh_memory_reminder()
         footer = QHBoxLayout()
         footer.setContentsMargins(20, 9, 8, 8)
-        footer.addWidget(_label(f"WeFlow 只读 · 不自动切换 · 不自动发送 · v{VERSION}", 11, _MUTED), 1)
+        footer.addWidget(_label(f"WeFlow 只读 · 手动填入不发送 · 不自动切换 · v{VERSION}", 11, _MUTED), 1)
         grip = QSizeGrip(self.win)
         grip.setFixedSize(16, 16)
         footer.addWidget(grip, 0, Qt.AlignBottom)
@@ -648,7 +657,7 @@ class Overlay:
         self.memoryNote.setAccessibleName("对方关键信息提醒")
         self.memoryNote.hide()
         body.addWidget(self.memoryNote)
-        self.referenceNote = _label("AI 建议可能有偏差；助手不会自动发送，复制后请自行检查。", 11, _MUTED)
+        self.referenceNote = _label("AI 建议可能有偏差；助手不会自动发送，复制或填入后请自行检查。", 11, _MUTED)
         self.referenceNote.hide()
         body.addWidget(self.referenceNote)
 
@@ -737,7 +746,8 @@ class Overlay:
         ))
         box.addWidget(self._hint(
             "助手只通过 WeFlow 只读读取白名单会话，不截图、不移动鼠标、不激活微信、"
-            "不自动切换会话、不自动发送；需要建议时由你点「回复」或「发起聊天」。"
+            "不自动切换会话、不自动发送；需要建议时由你点「回复」或「发起聊天」，"
+            "点「填入」只会写入微信当前会话输入框，不会发送。"
         ))
         topmost_row = QHBoxLayout()
         topmost_row.addWidget(_label("窗口始终置顶", 13), 1)
@@ -1884,6 +1894,25 @@ class Overlay:
         self.app.clipboard().setText(self.cands[index])
         self.set_status("回复已复制，可粘贴并修改。", "success")
 
+    def _fill(self, index):
+        if self._busy or not self._current or index >= len(self.cands):
+            return
+        if not self.on_fill:
+            self.set_status("当前版本没有启用填入功能，请先复制再手动粘贴。", "warning")
+            return
+        try:
+            result = self.on_fill(self.cands[index], self._shown)
+        except Exception:
+            log_event("reply.manual_fill_failed", level="error", exc_info=True,
+                      chat=self._shown, candidate_index=index)
+            self.set_status("未能填入，请确认微信当前打开了这个会话，或复制后再试。", "error")
+            return
+        ok, message = result if isinstance(result, tuple) and len(result) == 2 else (bool(result), "")
+        if ok:
+            self.set_status(str(message or "已填入微信当前输入框，请检查后手动发送。"), "success")
+        else:
+            self.set_status(str(message or "未能填入，请确认微信当前打开了这个会话，或复制后再试。"), "warning")
+
     def set_context_value(self, value):
         self.contextBox.setValue(int(value))
 
@@ -2493,8 +2522,8 @@ class Overlay:
         self.chatFollow.setText("")
 
     def show_cached(self, result):
-        """把某个会话上次的结果放回界面；没有就回到空态。浏览别的会话时只给看不给填——
-        微信当前开着的不是它，填进去就串会话了。"""
+        """把某个会话上次的结果放回界面；没有就回到空态。填入前主进程会核对微信
+        当前会话与界面当前会话，不一致就拒绝，避免串会话。"""
         ignored = settings.is_ignored_chat(self._shown, self.app_key_of())
         if result and not ignored:
             self.show(result)
@@ -2574,7 +2603,7 @@ class Overlay:
         if no_reply:
             self.set_status(self._no_reply_reason, "success")
         elif opener and self.cands:
-            self.set_status("已生成主动开场建议，选一条复制后自行发送", "success")
+            self.set_status("已生成主动开场建议，选一条复制或填入后自行发送", "success")
         elif self.cands and not ranking_valid:
             self.set_status("排序不可用，第一条候选将作为默认选项", "warning")
         elif self.cands and result.get("fallback_used"):

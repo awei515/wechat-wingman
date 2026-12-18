@@ -57,6 +57,8 @@ PySide6-Fluent-Widgets，该组件是 GPLv3 协议，非商用免费，商用需
 | anthropic | MIT | Anthropic 官方 SDK |
 | google-genai | Apache-2.0 | Google Gemini 官方 SDK |
 | typesafe-sdk | MIT | TypeSafe 官方 SDK，Jev 判断走 TypeSafe 直连时使用 |
+| uiautomation | Apache-2.0 | Windows UI Automation 封装（https://github.com/yinkaisheng/Python-UIAutomation-for-Windows）；仅在用户点击「填入」时写当前微信输入框，不发送 |
+| comtypes | MIT | uiautomation 的传递依赖 |
 
 可选外部工具 [WeFlow CLI](https://github.com/zhuobichen/weflow-cli) 由用户自行安装，不随本项目分发；
 其许可证与数据访问方式以其发行包为准。WeChat Wingman 只调用用户本机已安装的 WeFlow CLI。

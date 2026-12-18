@@ -1,6 +1,6 @@
 # WeChat Wingman
 
-**只读的微信聊天副驾。** 它通过本机 [WeFlow CLI](https://github.com/zhuobichen/weflow-cli) 读取你指定的会话，给出有依据的回复建议和关系参考，但**不截图、不 OCR、不移动鼠标、不切换微信窗口、不自动发送消息**。
+**聊天数据只读的微信聊天副驾。** 它通过本机 [WeFlow CLI](https://github.com/zhuobichen/weflow-cli) 读取你指定的会话，给出有依据的回复建议和关系参考，**不截图、不 OCR、不移动鼠标、不切换微信窗口、不自动发送消息**；只有你点「填入」时，才会把手动选中的候选写进微信当前会话的输入框，由你检查后发送。
 
 [![tests](https://github.com/awei515/wechat-wingman/actions/workflows/tests.yml/badge.svg)](https://github.com/awei515/wechat-wingman/actions/workflows/tests.yml)
 
@@ -10,8 +10,8 @@
 
 - **WeFlow 只读读取**：从本机 WeFlow CLI 读取会话列表和聊天记录，不再依赖屏幕截图或微信窗口是否可见。
 - **只分析白名单**：只有加入白名单的会话才会被读取、分析或发送给模型；其他会话直接跳过。
-- **手动生成建议**：在悬浮窗里选择白名单会话，按需点「回复」或「发起聊天」。生成 3 条候选回复并排序，由你自己复制到微信发送。
-- **不会操作微信**：不激活窗口、不点击、不滚动、不按键、不抢占鼠标；你在微信里看哪个会话，助手都不会跟随或切换。
+- **手动生成建议**：在悬浮窗里选择白名单会话，按需点「回复」或「发起聊天」。生成 3 条候选回复并排序；你可以复制，或在微信当前打开同一会话时点「填入」写进输入框，再自行检查发送。
+- **不抢鼠标、不切会话**：不激活窗口、不点击、不滚动、不按键、不抢占鼠标；你在微信里看哪个会话，助手都不会跟随或切换。只有点「填入」时才用 Windows UI Automation 写入微信当前输入框，且不会发送。
 - **关系与关键信息**：每个会话单独设置目标关系；年龄、生日、所在地、职业等关键信息可从聊天中保守提取，也可手动修改。关键信息属于配置，不是聊天数据库。
 - **朋友圈与互动信号**：通过 WeFlow 读取缓存朋友圈，结合回复速度、主动发起、提问比例、消息长度等给出参考性互动信号和 1–100 分。这是规则提示，不是“好感度真相”。
 - **自我蒸馏**：从你在白名单会话里的发言提炼说话风格卡，让建议更接近你自己的口吻；可重新生成或手动修改。
@@ -24,14 +24,14 @@
 1. 打开微信并登录，启动 WeChat Wingman。应用启动后不会点击或切换微信。
 2. 在悬浮窗里打开 **分析白名单**，勾选你允许读取的会话，保存。
 3. 在悬浮窗的会话列表里选择要分析的会话（与微信当前显示哪个聊天无关）。首次打开白名单会话时，如果未关闭 Sherlock 开关，应用会在后台按该显示名检索一次公开账号；检索过的会话不会再次自动检索。
-4. 需要回复时点 **回复**；想主动开场时点 **发起聊天**。建议生成后自行复制发送。
+4. 需要回复时点 **回复**；想主动开场时点 **发起聊天**。建议生成后可以复制；把微信切到对应会话后点 **填入**，候选会追加到当前输入框，检查后再发送。
 5. 如需完整历史、朋友圈或互动信号，请确认 WeFlow CLI 已安装并完成初始化；否则相关读取会失败并显示错误。
 
 ### 不会做的事
 
 - 不截屏、不做 OCR、不读取剪贴板、不模拟鼠标键盘、不自动切换会话。
 - 不自动发送消息，也不提供自动回复开关。
-- 不直接把消息写回微信，不修改微信数据库，不操作语音、转账、红包、好友或群聊管理。
+- 不向微信发送消息、不修改微信数据库；只在你点击「填入」时写入当前会话的输入框，不点击发送，不操作语音、转账、红包、好友或群聊管理。
 - 不导入或导出聊天记录文件；WeFlow 的数据库和密钥由 WeFlow 自己管理。
 - 不自动打开 Sherlock 搜到的链接，不把聊天正文发送给 Sherlock，也不会用检索结果自动切换或操作微信。
 
@@ -60,7 +60,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 powershell -ExecutionPolicy Bypass -File .\start-local-ai-chat.ps1
 ```
 
-脚本等待微信主窗口出现后再启动应用；微信退出时自动结束。应用本身不会操作微信窗口。
+脚本等待微信主窗口出现后再启动应用；微信退出时自动结束。应用本身不会激活、点击或切换微信窗口；只有你点「填入」时才写入当前会话输入框。
 
 可选：登录后自动启动。
 
@@ -122,9 +122,9 @@ powershell -ExecutionPolicy Bypass -File .\uninstall-autostart.ps1
 
 **为什么应用不跟着我在微信里切换的会话？** 这是有意设计：应用不监听微信窗口、不抢鼠标。请在悬浮窗自己的会话列表里选择会话。
 
-**会把消息自动发出去吗？** 不会。应用只生成文本，需要你复制后在微信里自行发送。
+**会把消息自动发出去吗？** 不会。应用只生成文本；需要你复制，或点击「填入」写进当前微信输入框，再由你检查并手动发送。
 
-**界面会遮挡微信或抢焦点吗？** 悬浮窗可以置顶、调整大小或关闭；它不会激活微信或移动鼠标。安装时可选的自启动只会启动应用本身。
+**界面会遮挡微信或抢焦点吗？** 悬浮窗可以置顶、调整大小或关闭；它不会移动鼠标、切换会话或主动激活微信。「填入」通过 UI Automation 写入当前会话输入框；若微信当前不是悬浮窗选中的会话，会拒绝填入并提示，避免串会话。安装时可选的自启动只会启动应用本身。
 
 **WeFlow 提示 `READ_FAILED` / 密钥错误？** 先查看 `weflow-cli check`，并在微信升级后重新扫描密钥；本应用不会自动执行扫描或修改微信数据。
 
@@ -145,11 +145,11 @@ powershell -ExecutionPolicy Bypass -File .\uninstall-autostart.ps1
 目录结构：
 
 ```text
-app/            只读 WeFlow 适配、悬浮窗、设置、文本对齐
+app/            只读 WeFlow 适配、悬浮窗、设置、文本对齐、手动填入当前输入框
 core/           提示词、模型调用、关系信号、关键信息提取、自我蒸馏
 docs/           架构、隐私和排障文档
 tools/          图标与模型接线示例
-main.py         应用入口与控制器（不操作微信）
+main.py         应用入口与控制器（WeFlow 只读；手动填入不发送）
 install.ps1     安装 Python 依赖
 start-local-ai-chat.ps1    监视微信并托管应用
 install-autostart.ps1      注册登录自启动
@@ -164,7 +164,8 @@ install-autostart.ps1      注册登录自启动
 
 - **直接上游**：[LACERBA/local-ai-chat](https://github.com/LACERBA/local-ai-chat)、[jev-chat-windows](https://github.com/jev-chat/jev-chat-windows)、[jev-chat-JARVIS](https://github.com/jev-chat/jev-chat-JARVIS)、[LACERBA/jev-chat-windows-hzh-20260928](https://github.com/LACERBA/jev-chat-windows-hzh-20260928)
 - **方法与技能参考**：[goutoujunshi](https://github.com/shengjidaguai-china/goutoujunshi)、[goutoujunshi-chat](https://github.com/shengjidaguai-china/goutoujunshi-chat)、[ChatLab](https://github.com/ChatLab/ChatLab)、[relationship-candlestick-lab](https://github.com/ZhenyuanPAN822/relationship-candlestick-lab)
-- **只读数据与运行依赖**：[weflow-cli](https://github.com/zhuobichen/weflow-cli)、[WeFlow](https://github.com/hicccc77/WeFlow)
+- **数据与运行依赖**：[weflow-cli](https://github.com/zhuobichen/weflow-cli)、[WeFlow](https://github.com/hicccc77/WeFlow)
+- **填入输入框依赖**：[uiautomation](https://github.com/yinkaisheng/Python-UIAutomation-for-Windows)（Windows UI Automation 封装；仅在你点「填入」时写入当前微信输入框，不发送）
 - **早期调研（未直接集成）**：[WeChat-ClaudeCode-MCP](https://github.com/SsssssSynqa/WeChat-ClaudeCode-MCP)、[wxauto](https://github.com/cluic/wxauto)
 - **公开账号检索依赖**：[sherlock-project/sherlock](https://github.com/sherlock-project/sherlock)（跨站用户名检索工具；通过 `requirements.txt` 安装，仅在打开白名单会话时按显示名检索一次公开站点，结果仅供参考）
 
