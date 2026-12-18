@@ -176,12 +176,14 @@ class DiagnosticsTests(unittest.TestCase):
         with patch.object(diagnostics, "DailyFileHandler", wraps=diagnostics.DailyFileHandler) as handler, \
                 patch.object(diagnostics, "__file__", str(Path(self.directory.name) / "core" / "diagnostics.py")):
             diagnostics.configure_logging()
-        self.assertEqual(handler.call_args.args[0], self.path)
+        # Windows CI temp directories can use 8.3 short names in resolved
+        # paths while tempfile.TemporaryDirectory() keeps the long form.
+        self.assertEqual(Path(handler.call_args.args[0]).resolve(), self.path.resolve())
 
     def test_frozen_directory_is_beside_executable(self):
         with patch.object(diagnostics.sys, "frozen", True, create=True), \
                 patch.object(diagnostics.sys, "executable", str(Path(self.directory.name) / "chat.exe")):
-            self.assertEqual(diagnostics.configure_logging(), self.path)
+            self.assertEqual(Path(diagnostics.configure_logging()).resolve(), self.path.resolve())
 
     def test_unhandled_exception_hooks_are_logged_and_restored(self):
         with patch.object(diagnostics, "_original_excepthook") as original, \
