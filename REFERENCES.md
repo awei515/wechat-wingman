@@ -34,6 +34,12 @@
 | SsssssSynqa/WeChat-ClaudeCode-MCP | 调研过基于 MCP 的微信只读读取方案，用于比较数据接口与权限边界 | https://github.com/SsssssSynqa/WeChat-ClaudeCode-MCP |
 | cluic/wxauto | 调研过 Windows 微信自动化方案；因需要窗口/输入自动化而未采用 | https://github.com/cluic/wxauto |
 
+## OSINT / 公开信息检索调研（未集成）
+
+| 项目 | 用途 | 地址 |
+| --- | --- | --- |
+| sherlock-project/sherlock | 跨站用户名检索（OSINT）工具；仅作为公开信息检索能力与隐私边界的调研参考。本项目当前未调用其代码或功能，也不自动关联聊天对象身份 | https://github.com/sherlock-project/sherlock |
+
 ## 声明
 
 - 直接上游代码的原始版权、MIT 许可证与声明保留在 [LICENSE](LICENSE) 和 [NOTICE](NOTICE)。

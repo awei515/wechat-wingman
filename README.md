@@ -164,6 +164,7 @@ install-autostart.ps1      注册登录自启动
 - **方法与技能参考**：[goutoujunshi](https://github.com/shengjidaguai-china/goutoujunshi)、[goutoujunshi-chat](https://github.com/shengjidaguai-china/goutoujunshi-chat)、[ChatLab](https://github.com/ChatLab/ChatLab)、[relationship-candlestick-lab](https://github.com/ZhenyuanPAN822/relationship-candlestick-lab)
 - **只读数据与运行依赖**：[weflow-cli](https://github.com/zhuobichen/weflow-cli)、[WeFlow](https://github.com/hicccc77/WeFlow)
 - **早期调研（未直接集成）**：[WeChat-ClaudeCode-MCP](https://github.com/SsssssSynqa/WeChat-ClaudeCode-MCP)、[wxauto](https://github.com/cluic/wxauto)
+- **OSINT / 公开信息检索调研（未集成）**：[sherlock-project/sherlock](https://github.com/sherlock-project/sherlock)（跨站用户名检索工具；仅作调研参考，不提供自动查人或身份关联功能）
 
 > 说明：`LACERBA/local-ai-chat` 是历史署名上游，目前公开访问返回 404；其可公开访问的 Jev Windows 分支见上方 `LACERBA/jev-chat-windows-hzh-20260928`。
 
