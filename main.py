@@ -2,8 +2,8 @@
 """父进程：悬浮窗与建议生成。
 
 消息只由只读子进程通过 WeFlow 读取；本程序不截图、不 OCR、不移动鼠标、
-不激活微信、不自动切换会话、不自动发送。用户自己选择会话后，按需生成回复或
-开场建议，并自行复制、修改、发送。
+不激活微信、不自动切换会话、不自动发送。当前白名单会话收到对方新消息后自动
+生成回复建议，也可以手动生成；用户自行复制、修改、填入、发送。
 """
 import ctypes
 import multiprocessing
@@ -448,6 +448,31 @@ def manual_reply(title):
     return started
 
 
+def maybe_auto_analyze():
+    """当前微信会话与悬浮窗都在看同一白名单会话时，为新到的对方消息自动生成建议。"""
+    if state.get("analysis_task") is not None or state.get("busy"):
+        return False
+    if ov is None:
+        return False
+    title = settings.normalize_chat_title(_current_wechat_title or "")
+    if not title or ov.current_chat() != title:
+        return False
+    chat = chats.get(title)
+    if not chat or not chat["history"]:
+        return False
+    if chat["history"][-1][0] != "her":
+        return False
+    if chat.get("analysis_requested_rev") == chat.get("rev"):
+        return False
+    if chat_is_ignored(title) or not chat_in_whitelist(title):
+        return False
+    if not settings.analysis_enabled() or not settings.models_ready():
+        return False
+    log_event("analysis.auto_requested", chat=title, revision=chat["rev"],
+              message_id=chat["latest_id"], message_count=len(chat["history"]))
+    return start_analyze(title, list(chat["history"]), manual=False)
+
+
 def fill_reply(text, title):
     """用户点「填入」：只写微信当前会话输入框，不发送、不切会话。"""
     ok, message = wechat_input.fill_wechat_input(text, title)
@@ -595,8 +620,8 @@ def on_chat_data(title, data):
     if ov is not None:
         if title == ov.current_chat():
             ov.invalidate_replies()
-        ov.set_status("已从 WeFlow 读取到最新消息；需要时点「回复」生成建议。", "success")
-        log_event("data.chat_updated", chat=title, message_count=len(rows))
+            ov.set_status("已从 WeFlow 读取到最新消息。", "success")
+    log_event("data.chat_updated", chat=title, message_count=len(rows))
 
 
 def _follow_current_chat():
@@ -878,6 +903,7 @@ def tick():
                     ov.set_update(latest, url)
             except queue.Empty:
                 break
+        maybe_auto_analyze()
     except Exception:
         log_event("ui.tick_failed", level="error", exc_info=True)
         traceback.print_exc()

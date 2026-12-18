@@ -480,7 +480,7 @@ class Overlay:
         self.chatBox = _FitCombo()
         self.chatBox.setPlaceholderText("尚未从 WeFlow 读取到会话")
         self.chatBox.setAccessibleName("当前会话")
-        self.chatBox.setToolTip("只从 WeFlow 只读读取白名单会话；选择后按需点「回复」。不会切换微信窗口。")
+        self.chatBox.setToolTip("只从 WeFlow 只读读取白名单会话；当前会话有新消息时会自动生成建议，也可按需点「回复」。不会切换微信窗口。")
         self.chatBox.currentIndexChanged.connect(self._on_chat_selected)
         chat_row.addWidget(self.chatBox, 1)
         self.chatFollow = _label("", 11, _MUTED)
@@ -748,7 +748,8 @@ class Overlay:
         ))
         box.addWidget(self._hint(
             "助手只通过 WeFlow 只读读取白名单会话，不截图、不移动鼠标、不激活微信、"
-            "不自动切换会话、不自动发送；需要建议时由你点「回复」或「发起聊天」，"
+            "不自动切换会话、不自动发送；当前会话收到对方新消息时自动生成建议，"
+            "也可点「回复」或「发起聊天」；"
             "点「填入」只会写入微信当前会话输入框，不会发送。"
         ))
         topmost_row = QHBoxLayout()
@@ -1842,7 +1843,7 @@ class Overlay:
         self.setupButton.hide()
         if not ignored and not self.cands and not self._busy:
             self._empty_text()
-            self.set_status("设置已就绪，需要时点「回复」或「发起聊天」", "idle")
+            self.set_status("设置已就绪；当前会话有新消息时会自动生成建议。", "idle")
 
     def _logging_changed(self, *_):
         enabled = self.loggingSwitch.isChecked()
@@ -1961,8 +1962,8 @@ class Overlay:
             self.setupButton.hide()
             return
         configured = settings.has_key()
-        self.emptyTitle.setText("按需生成回复建议" if configured else "先设置，再开始")
-        self.emptyHint.setText("点「回复」按对方最近的消息生成建议，\n点「发起聊天」生成开场白；不会自动发送。"
+        self.emptyTitle.setText("新消息自动生成建议" if configured else "先设置，再开始")
+        self.emptyHint.setText("对方在白名单会话发来新消息时会自动生成建议，\n也可点「回复」；点「发起聊天」生成开场白。不会自动发送。"
                                if configured else "配置模型和关系背景，\n让建议更贴近你们的对话。")
         self.setupButton.setVisible(not configured)
 
@@ -2076,7 +2077,7 @@ class Overlay:
         self._empty_text()
         self._refresh_reply_action()
         text = ("生成建议已关闭：仍只读读取白名单会话，不调用模型"
-                if not self.analysisSwitch.isChecked() else "生成建议已开启：需要时点「回复」或「发起聊天」")
+                if not self.analysisSwitch.isChecked() else "生成建议已开启：收到新消息会自动生成，也可点「回复」或「发起聊天」")
         self.set_status(text, "success")
 
     def current_chat(self):
@@ -2370,7 +2371,7 @@ class Overlay:
             note, color = "当前会话不在分析白名单：不会自动分析，也不生成回复。", _MUTED
         elif who == "her":
             note = (f"检测到对方有 {pending} 条未回的消息：点「回复」生成建议，"
-                    "或点「发起聊天」换个开头。")
+                    "或点「发起聊天」换个开头；微信当前会话的新消息会自动生成。")
             color = "#93611d"
         elif who == "me":
             note, color = "最后一条是你发的；可以等对方回复，或点「发起聊天」生成开场白。", _MUTED
