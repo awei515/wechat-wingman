@@ -156,13 +156,17 @@ install-autostart.ps1      注册登录自启动
 架构说明：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 变更记录：[CHANGELOG.md](CHANGELOG.md)
 
-## 许可证与致谢
+## 参考项目与许可证
 
-本项目自身代码以 **MIT** 协议开源，保留以下来源与声明：
+本项目参考或使用了以下公开项目；完整清单、用途说明与未直接集成代码的调研对象见 [REFERENCES.md](REFERENCES.md)。
 
-- [jev-chat-windows](https://github.com/jev-chat/jev-chat-windows) — Jev 判断内核与问题口径；
-- [LACERBA/local-ai-chat](https://github.com/LACERBA/local-ai-chat) — 本项目基于其本地化分支继续发展；
-- [Jev 聊天助手](https://github.com/jev-chat/jev-chat-JARVIS) — 问题口径与判断思路来源；
-- WeFlow CLI 等第三方组件，详见 [NOTICE](NOTICE)。
+- **直接上游**：[LACERBA/local-ai-chat](https://github.com/LACERBA/local-ai-chat)、[jev-chat-windows](https://github.com/jev-chat/jev-chat-windows)、[jev-chat-JARVIS](https://github.com/jev-chat/jev-chat-JARVIS)、[LACERBA/jev-chat-windows-hzh-20260928](https://github.com/LACERBA/jev-chat-windows-hzh-20260928)
+- **方法与技能参考**：[goutoujunshi](https://github.com/shengjidaguai-china/goutoujunshi)、[goutoujunshi-chat](https://github.com/shengjidaguai-china/goutoujunshi-chat)、[ChatLab](https://github.com/ChatLab/ChatLab)、[relationship-candlestick-lab](https://github.com/ZhenyuanPAN822/relationship-candlestick-lab)
+- **只读数据与运行依赖**：[weflow-cli](https://github.com/zhuobichen/weflow-cli)、[WeFlow](https://github.com/hicccc77/WeFlow)
+- **早期调研（未直接集成）**：[WeChat-ClaudeCode-MCP](https://github.com/SsssssSynqa/WeChat-ClaudeCode-MCP)、[wxauto](https://github.com/cluic/wxauto)
+
+> 说明：`LACERBA/local-ai-chat` 是历史署名上游，目前公开访问返回 404；其可公开访问的 Jev Windows 分支见上方 `LACERBA/jev-chat-windows-hzh-20260928`。
+
+本项目自身代码以 **MIT** 协议开源，上游原始版权、许可证和第三方声明保留在 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
 
 发布包内打包的 `PySide6-Fluent-Widgets` 采用 GPLv3 许可（非商用免费；商用需向作者购买商业许可），因此**发布包整体的再分发受 GPLv3 约束**。许可证与第三方声明全文见 [LICENSE](LICENSE) 和 [NOTICE](NOTICE)。请勿使用上游项目名称或域名暗示由其作者出品或背书。

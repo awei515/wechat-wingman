@@ -12,6 +12,11 @@
 - 重写 README、ARCHITECTURE、PRIVACY、TROUBLESHOOTING 与 CHANGELOG，使其与只读实现一致。
 - 测试更新为只读模式、白名单、会话过滤与文本对齐；CI 继续运行 app 与 core 测试。
 
+### 文档与维护
+
+- 新增 `REFERENCES.md`，完整记录直接上游、方法与技能参考、只读数据依赖和早期调研项目；同步更新 README 与 NOTICE 的参考项目清单。
+- 新增 `AGENTS.md`，约定每次修改测试通过后提交并推送 `origin main`，并禁止提交本地配置、聊天数据库、日志和密钥。
+
 ### 之前已完成的功能
 
 - 项目更名为 **WeChat Wingman**，更新应用标题、更新检查地址、User-Agent、打包名称与文档。

@@ -9,6 +9,7 @@ LACERBA/local-ai-chat
 https://github.com/LACERBA/local-ai-chat
 
 本项目基于该分支继续发展。该分支自身基于 jev-chat-windows：
+（注：`LACERBA/local-ai-chat` 目前公开访问返回 404；历史署名保留，公开可访问的 LACERBA 分支见下方“参考资料与致谢”。）
 
 Jev 聊天助手 Windows 版 (jev-chat-windows)
 Copyright (c) 2026 rezoch340 and the jev-chat contributors
@@ -23,6 +24,22 @@ https://github.com/jev-chat/jev-chat-windows
 - 分发或商用时，必须保留 LICENSE 与本 NOTICE 文件，并在产品的「关于」页、说明文档或发布页中注明出处。
   推荐写法：基于 jev-chat-windows（https://github.com/jev-chat/jev-chat-windows）二次开发 / 集成。
 - 不得使用「jev-chat-windows」「Jev 聊天助手」「jev-chat」名称或 chatjevs.com 域名暗示由原作者出品或背书。
+
+## 参考资料与致谢
+
+以下项目为本项目的方法、接口或调研参考；除上文已列出的上游外，不包含其源代码或二进制，许可证与使用条款以原仓库为准：
+
+- 恋爱军师 / 狗头军师：https://github.com/shengjidaguai-china/goutoujunshi （MIT；用于恋爱军师与情绪支持方法、证据边界、长期记忆同意与安全框架，并用于本地 DSH skill `goutoujunshi-jev-chat`）
+- 狗头军师桌面伴侣：https://github.com/shengjidaguai-china/goutoujunshi-chat （MIT；用于桌面 OCR 接入与对话边界的参考，本项目不采用其 OCR 采集）
+- LACERBA 的 Jev Windows 分支（Local AI Chat）：https://github.com/LACERBA/jev-chat-windows-hzh-20260928 （早期本地历史与交互方案参考）
+- WeFlow：https://github.com/hicccc77/WeFlow （WeFlow 数据工具生态与本地数据管理参考）
+- WeFlow CLI：https://github.com/zhuobichen/weflow-cli （本应用运行时只读调用；不随本仓库分发）
+- ChatLab：https://github.com/ChatLab/ChatLab （聊天记录分析与外部 Agent 的数据边界参考）
+- Relationship Candlestick Lab：https://github.com/ZhenyuanPAN822/relationship-candlestick-lab （关系趋势可视化的可选方法参考）
+- WeChat-ClaudeCode-MCP：https://github.com/SsssssSynqa/WeChat-ClaudeCode-MCP （早期只读接口调研，未直接集成代码）
+- wxauto：https://github.com/cluic/wxauto （早期 Windows 自动化方案调研；因需要窗口/输入自动化而未采用）
+
+完整清单与用途见仓库根目录的 `REFERENCES.md`。
 
 注意：上面三条只约束本项目自己的代码。Windows 发布包（PyInstaller 打的 zip）里还打包了
 PySide6-Fluent-Widgets，该组件是 GPLv3 协议，非商用免费，商用需要另外购买商业授权（见下面
