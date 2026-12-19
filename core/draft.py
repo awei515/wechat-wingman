@@ -184,7 +184,7 @@ def draft_candidates(messages: list, relationship: str, provider: str = "deepsee
                      timeout: float = 30, keep: int = 10,
                      reply_to: str | None = None, style: str = "", thinking: bool = False,
                      guidance: str | None = None, signals: str = "",
-                     target_relationship: str = "") -> list[str]:
+                     target_relationship: str = "", weather: str = "") -> list[str]:
     """messages: [(from, text)] 或 [(from, text, name)]，from ∈ {her, me}，name = 群里的发言人；
     只看最近 keep 条。返回最多 3 条中文候选（过滤后可能是 0 条，调用方要处理）。
 
@@ -220,7 +220,7 @@ def draft_candidates(messages: list, relationship: str, provider: str = "deepsee
         user += "\n\n" + signals.strip()
     user += "\n\n输出恰好 3 条候选，JSON 数组，每条一句。"
     key = _api_key(LLM_ENV)  # 起草只有这一把 key，换来源不用重填
-    system = with_current_time(SYSTEM)
+    system = with_current_time(SYSTEM, weather=weather)
     # 1.2：DeepSeek 自己推荐的闲聊档位，0.8 出来的话太板正
     # max_tokens：三句话本来 400 够，但思考过程也算进 max_tokens，开了思考模式 400 会把答案截断
     call = lambda turns: chat(  # noqa: E731 —— 三个参数会变，其余每次都一样
@@ -256,7 +256,7 @@ def draft_openers(messages: list, relationship: str, provider: str = "deepseek",
                   model: str | None = None, base_url: str | None = None,
                   timeout: float = 30, keep: int = 40, style: str = "",
                   thinking: bool = False, signals: str = "",
-                  target_relationship: str = "") -> list[str]:
+                  target_relationship: str = "", weather: str = "") -> list[str]:
     """根据最近聊天/朋友圈和关键信息写 3 条主动开场消息；不要求最后一条是对方。"""
     spec = DRAFT_PROVIDERS[provider]
     transcript = "\n".join(_line(m) for m in messages[-keep:]) if messages else "（暂无聊天记录）"
@@ -282,7 +282,7 @@ def draft_openers(messages: list, relationship: str, provider: str = "deepseek",
     user += ("\n\n请写 3 条 me 现在可以主动发出的开场消息。不要提「根据记录/资料/朋友圈」；"
              "不要照抄我最近已经说过的话。输出恰好 3 条候选，JSON 数组，每条一句。")
     key = _api_key(LLM_ENV)
-    system = with_current_time(OPENERS_SYSTEM)
+    system = with_current_time(OPENERS_SYSTEM, weather=weather)
     call = lambda turns: chat(  # noqa: E731
         spec.protocol, base_url or spec.base, key, model or spec.default, system, turns,
         temperature=1.0, max_tokens=4000 if thinking else 400, thinking=thinking,

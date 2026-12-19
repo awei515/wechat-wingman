@@ -30,6 +30,7 @@
 | yinkaisheng/Python-UIAutomation-for-Windows | Windows UI Automation 封装（pip 包 uiautomation）；仅用于用户点击「填入」时定位微信当前会话输入框并写入候选，不发送、不切换会话 | https://github.com/yinkaisheng/Python-UIAutomation-for-Windows |
 | laggykiller/sqlcipher3 | SQLCipher Python 绑定（pip 包 sqlcipher3-wheels）；只读打开 WeFlow 联系人库以查询微信昵称和微信号，不修改数据库 | https://github.com/laggykiller/sqlcipher3 |
 | pyca/cryptography | 本地加密库（pip 包 cryptography）；解密 WeFlow 配置中的 `lock:` 值以只读连接联系人库 | https://github.com/pyca/cryptography |
+| wttr.in | 当前天气与当天高低温/降水的公开 JSON 数据服务；仅在天气感知开启时发送城市名（留空为网络定位），不发送聊天内容 | https://wttr.in/ |
 
 ## 早期调研（未直接集成代码）
 

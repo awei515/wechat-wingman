@@ -283,7 +283,7 @@ def guidance_text(answers: dict) -> str:
 
 def build_state(messages: list, relationship: str, keep: int = 10,
                 reply_to: str | None = None, signals: str = "",
-                target_relationship: str = "") -> dict:
+                target_relationship: str = "", weather: str = "") -> dict:
     """messages: (from, text) / (from, text, name) / dict（name 可选）。from 只认 her/me。
 
     name = 群里的发言人；有 name 就当群聊（chat.is_group）。reply_to = 群里指定的回复对象。
@@ -317,6 +317,8 @@ def build_state(messages: list, relationship: str, keep: int = 10,
         chat["interaction_signals"] = str(signals).strip()
     if target_relationship and str(target_relationship).strip():
         chat["target_relationship"] = str(target_relationship).strip()
+    if weather and str(weather).strip():
+        chat["weather"] = str(weather).strip()
     return {"chat": chat}
 
 

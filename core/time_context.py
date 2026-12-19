@@ -31,9 +31,18 @@ def current_time_text(now: datetime | None = None) -> str:
             f"{value:%H:%M}（{_utc_offset(value)}）。")
 
 
-def with_current_time(system: str, now: datetime | None = None) -> str:
-    """在系统提示词前加入当前时间说明；每次调用时现算。"""
-    return (f"{current_time_text(now)}\n"
-            "对话中遇到“今天、昨天、明天、周几、周末”等相对时间，一律以此为基准推断；"
-            "不要凭感觉假设日期。\n\n"
-            f"{system}")
+def with_current_time(system: str, now: datetime | None = None, weather: str = "") -> str:
+    """在系统提示词前加入当前时间和可选天气；每次调用时现算。
+
+    weather 为空时不提供天气，模型不应凭空猜测天气；时间规则和 system 的位置保持不变。
+    """
+    lines = [
+        current_time_text(now),
+        "对话中遇到“今天、昨天、明天、周几、周末”等相对时间，一律以此为基准推断；"
+        "不要凭感觉假设日期。",
+        "涉及天气、气温、下雨、穿衣或是否适合出门时，以这里提供的当前天气信息为准；"
+        "这里没有天气信息就不要编造。",
+    ]
+    if weather and str(weather).strip():
+        lines.insert(1, str(weather).strip())
+    return "\n".join(lines) + f"\n\n{system}"

@@ -39,6 +39,7 @@ https://github.com/jev-chat/jev-chat-windows
 - WeChat-ClaudeCode-MCP：https://github.com/SsssssSynqa/WeChat-ClaudeCode-MCP （早期只读接口调研，未直接集成代码）
 - wxauto：https://github.com/cluic/wxauto （早期 Windows 自动化方案调研；因需要窗口/输入自动化而未采用）
 - Sherlock：https://github.com/sherlock-project/sherlock （MIT；通过 pip 安装的公开账号检索依赖；仅在用户首次打开白名单私聊时，按 WeFlow 联系人库中的微信昵称和微信号检索公开站点，结果可能误报）
+- wttr.in：https://wttr.in/ （当前天气与当天预报的公开数据服务；仅在用户开启天气感知时发送城市名或空查询，不发送聊天内容）
 
 完整清单与用途见仓库根目录的 `REFERENCES.md`。
 

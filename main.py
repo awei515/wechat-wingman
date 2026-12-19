@@ -25,6 +25,7 @@ from core.relationship import format_for_model
 from core.keyinfo import extract_key_info, merge_key_info
 from core.diagnostics import configure_logging, log_event, log_step, redact_text, shutdown_logging
 from core.retry import retry_cancel_guard, retry_notify_guard
+from core.weather_context import current_weather_text
 
 HISTORY_LIMIT = 120
 chats = {}
@@ -243,6 +244,13 @@ def full_history(title, live, timeout=20.0):
     return result, len(base), is_group
 
 
+def weather_for_model():
+    """读取设置并获取当前天气；失败或无网络时返回空字符串。"""
+    if not settings.weather_enabled():
+        return ""
+    return current_weather_text(settings.weather_city())
+
+
 def analyze_bg(msgs, title, revision, reply_to=None, message_id=None, manual=False):
     """后台线程只跑网络调用，结果丢队列；UI 只在主线程的 tick 里动。"""
     with log_event_guard(title, revision), \
@@ -264,6 +272,7 @@ def analyze_bg(msgs, title, revision, reply_to=None, message_id=None, manual=Fal
             if memory:
                 signals = (signals + "\n\n" + memory).strip() if signals else memory
             context_n = max(settings.context(), len(analysis_msgs))
+            weather = weather_for_model()
             with log_step("analysis", message_count=len(analysis_msgs), weflow_messages=flow_count,
                           judge_mode=settings.judge_mode()):
                 result = analyze(analysis_msgs, settings.relationship_for(title), context=context_n,
@@ -282,7 +291,8 @@ def analyze_bg(msgs, title, revision, reply_to=None, message_id=None, manual=Fal
                                  llm_judge_base_url=judge["base_url"] or None,
                                  llm_judge_api_key=judge["api_key"],
                                  signals=signals,
-                                 target_relationship=settings.target_relationship_for(title))
+                                 target_relationship=settings.target_relationship_for(title),
+                                 weather=weather)
             if manual:
                 result["manual_request"] = True
             log_event("analysis.result_queued", candidate_count=len(result.get("candidates") or []),
@@ -319,6 +329,7 @@ def opener_bg(title, revision, messages):
                 signals = (signals + "\n\n" + memory).strip() if signals else memory
             relationship = settings.relationship_for(title)
             goal = settings.target_relationship_for(title)
+            weather = weather_for_model()
             candidates = draft_openers(
                 analysis_msgs, relationship,
                 provider=settings.draft_provider(),
@@ -330,6 +341,7 @@ def opener_bg(title, revision, messages):
                 thinking=settings.thinking(),
                 signals=signals,
                 target_relationship=goal,
+                weather=weather,
             )
             result = {
                 "kind": "opener",

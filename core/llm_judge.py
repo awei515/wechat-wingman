@@ -105,6 +105,11 @@ def _parse(content: str) -> dict:
     return value.get("answers") if isinstance(value, dict) else None
 
 
+def _state_weather(state: dict) -> str:
+    chat = state.get("chat") if isinstance(state, dict) else None
+    return str(chat.get("weather") or "") if isinstance(chat, dict) else ""
+
+
 def _selected_key(content: str, count: int) -> str:
     allowed = ("reply_a", "reply_b", "reply_c")[:count]
     content = re.sub(r"^```(?:json)?|```$", "", content.strip(), flags=re.MULTILINE).strip()
@@ -147,7 +152,7 @@ def select_best(state: dict, candidates: list[str], timeout: float = 20,
     keys = ("reply_a", "reply_b", "reply_c")[:len(candidates)]
     payload = json.dumps({"state": state, "candidates": dict(zip(keys, candidates))}, ensure_ascii=False)
     content = chat(spec.protocol, base_url or spec.base, api_key, model,
-                   with_current_time(SELECT_SYSTEM), [payload],
+                   with_current_time(SELECT_SYSTEM, weather=_state_weather(state)), [payload],
                    temperature=0.0, max_tokens=80, thinking=False,
                    extra_body=spec.extra(False), headers=spec.headers, timeout=timeout,
                    what="通用排序")
@@ -168,7 +173,7 @@ def ask(state: dict, questions: dict, timeout: float = 20, provider: str = "deep
         raise JevError("通用判断模型未配置")
     payload = json.dumps({"state": state, "questions": questions}, ensure_ascii=False)
     content = chat(spec.protocol, base_url or spec.base, api_key, model,
-                   with_current_time(SYSTEM), [payload],
+                   with_current_time(SYSTEM, weather=_state_weather(state)), [payload],
                    temperature=0.1, max_tokens=1800, thinking=False,
                    extra_body=spec.extra(False), headers=spec.headers, timeout=timeout,
                    what="通用判断")

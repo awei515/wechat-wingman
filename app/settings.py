@@ -207,6 +207,16 @@ def sherlock_auto() -> bool:
     return bool(_read("sherlock_auto", True))
 
 
+def weather_enabled() -> bool:
+    """生成建议时是否查询并参考当前天气；默认开启。"""
+    return bool(_read("weather_enabled", True))
+
+
+def weather_city() -> str:
+    """天气城市；空字符串表示按网络出口自动定位。"""
+    return str(_read("weather_city", "") or "").strip()
+
+
 def sherlock_lookup_for(title: str, app_key: str | None = None) -> dict | None:
     """某个会话已经留存的那次 Sherlock 结果；没有就返回 None。"""
     name = normalize_chat_title(title or "")
@@ -666,6 +676,7 @@ def save(relationship_text: str | None = None, context_n: int | None = None, *,
          target_relationships_value: dict | None = None,
          sherlock_auto_on: bool | None = None,
          sherlock_lookup_value: dict | None = None,
+         weather_enabled_on: bool | None = None, weather_city_text: str | None = None,
          window_width_value: int | None = None, window_height_value: int | None = None) -> None:
     """每个参数为空/None = 保留当前值。密钥只写进程环境 + HKCU\\Environment。"""
     jev = jev_provider_text if jev_provider_text in JEV_PROVIDERS else jev_provider()
@@ -743,6 +754,9 @@ def save(relationship_text: str | None = None, context_n: int | None = None, *,
         "sherlock_auto": flag(sherlock_auto_on, sherlock_auto),
         "sherlock_lookups": (dict(_read("sherlock_lookups", {}))
                              if sherlock_lookup_value is None else dict(sherlock_lookup_value)),
+        "weather_enabled": flag(weather_enabled_on, weather_enabled),
+        "weather_city": (str(_read("weather_city", "") or "").strip()
+                         if weather_city_text is None else str(weather_city_text).strip()[:60]),
         "window_width": int(_read("window_width", 0) or 0) if window_width_value is None else max(320, min(1600, int(window_width_value))),
         "window_height": int(_read("window_height", 0) or 0) if window_height_value is None else max(400, min(1600, int(window_height_value))),
     }
