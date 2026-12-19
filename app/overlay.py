@@ -232,7 +232,7 @@ class Overlay:
     def __init__(self, on_target_change=None, result_of=None, on_toggle_debug=None, app_key_of=None,
                  on_processing_change=None, on_logging_change=None, known_chats_of=None,
                  on_delete_local=None, on_generate=None, on_start_chat=None, on_clear_all=None,
-                 on_chat_opened=None, on_fill=None, on_sherlock_retry=None):
+                 on_chat_opened=None, on_fill=None, on_sherlock_retry=None, on_start_topic=None):
         """result_of(会话名) → 那个会话上次的结果或 None；切着看别的会话时用它把旧结果放回来。
         on_target_change(会话名, 人名) → 用户在群里挑了回复对象。
         on_toggle_debug(开不开) → 开关调试视图那个独立窗口。
@@ -251,6 +251,7 @@ class Overlay:
         self.on_clear_all = on_clear_all
         self.on_generate = on_generate
         self.on_start_chat = on_start_chat
+        self.on_start_topic = on_start_topic
         self.on_chat_opened = on_chat_opened
         self.on_fill = on_fill
         self.on_sherlock_retry = on_sherlock_retry
@@ -543,7 +544,7 @@ class Overlay:
         action_row.setSpacing(8)
         self.replyNowButton = PrimaryPushButton(FIF.CHAT, "回复", self.win)
         self.replyNowButton.setAccessibleName("按对方最近的消息生成回复建议")
-        self.replyNowButton.setToolTip("按对方最近的消息重新生成回复建议；不会自动发送")
+        self.replyNowButton.setToolTip("按对方最近的消息重新生成回复建议；仅当开启自动回复且该会话已授权时才会自动发送")
         self.replyNowButton.clicked.connect(self._manual_reply_clicked)
         action_row.addWidget(self.replyNowButton, 1)
         self.startChatButton = PushButton(FIF.SEND, "发起聊天", self.win)
@@ -552,6 +553,14 @@ class Overlay:
         self.startChatButton.clicked.connect(self._manual_start_chat_clicked)
         action_row.addWidget(self.startChatButton, 1)
         body.addLayout(action_row)
+        topic_row = QHBoxLayout()
+        self.topicButton = PushButton(FIF.CHAT, "换个话题", self.win)
+        self.topicButton.setAccessibleName("生成自然换话题的消息")
+        self.topicButton.setToolTip(
+            "结合当前聊天生成 3 条换个话题的消息：先轻轻接住对方，再自然转向新话题；不会自动发送")
+        self.topicButton.clicked.connect(self._manual_topic_clicked)
+        topic_row.addWidget(self.topicButton, 1)
+        body.addLayout(topic_row)
         self.pendingNote = _label("", 11, _MUTED)
         self.pendingNote.setWordWrap(True)
         self.pendingNote.setAccessibleName("未回复消息提醒")
@@ -566,12 +575,26 @@ class Overlay:
         self.analysisSwitch.setToolTip("关闭后只在本地读取和保存消息，不调用模型")
         processing_row.addWidget(self.analysisSwitch)
         processing_row.addStretch(1)
+        processing_row.addWidget(_label("自动回复", 12, _MUTED))
+        self.autoReplySwitch = SwitchButton()
+        self.autoReplySwitch.setOnText("开")
+        self.autoReplySwitch.setOffText("关")
+        self.autoReplySwitch.setAccessibleName("当前会话自动回复")
+        self.autoReplySwitch.setToolTip(
+            "开启后：对方在白名单会话发来新消息时，若微信当前打开的正是这个会话且输入框为空，"
+            "会自动发送本次推荐回复。不切换会话、不激活窗口、不模拟鼠标键盘。")
+        processing_row.addWidget(self.autoReplySwitch)
         body.addLayout(processing_row)
         self._render_processing()
         self.analysisSwitch.checkedChanged.connect(self._processing_toggled)
+        self.autoReplySwitch.checkedChanged.connect(self._auto_reply_toggled)
         self.readState = _label("WeFlow 只读读取 · 不截图、不保存本地副本", 11, _MUTED)
         self.readState.setWordWrap(True)
         body.addWidget(self.readState)
+        self.autoReplyNote = _label("", 11, _MUTED)
+        self.autoReplyNote.setWordWrap(True)
+        self.autoReplyNote.setAccessibleName("自动回复状态")
+        body.addWidget(self.autoReplyNote)
         self.sherlockNote = _label("", 11, _MUTED)
         self.sherlockNote.setTextFormat(Qt.RichText)
         self.sherlockNote.setWordWrap(True)
@@ -2002,7 +2025,8 @@ class Overlay:
             return
         configured = settings.has_key()
         self.emptyTitle.setText("新消息自动生成建议" if configured else "先设置，再开始")
-        self.emptyHint.setText("对方在白名单会话发来新消息时会自动生成建议，\n也可点「回复」；点「发起聊天」生成开场白。不会自动发送。"
+        self.emptyHint.setText("对方在白名单会话发来新消息时会自动生成建议，\n"
+                               "也可点「回复」「发起聊天」或「换个话题」；自动回复可在上方单独开启。"
                                if configured else "配置模型和关系背景，\n让建议更贴近你们的对话。")
         self.setupButton.setVisible(not configured)
 
@@ -2385,6 +2409,43 @@ class Overlay:
             log_event("opener.generate_failed", level="error", exc_info=True, chat=chat)
             self.set_status("生成开场建议失败，请稍后重试。", "error")
 
+    def _manual_topic_clicked(self):
+        chat = self._shown
+        if not chat or self.on_start_topic is None:
+            self.set_status("换话题功能不可用：请重启助手。", "error")
+            return
+        try:
+            self.on_start_topic(chat)
+        except Exception:
+            log_event("topic.generate_failed", level="error", exc_info=True, chat=chat)
+            self.set_status("生成换话题建议失败，请稍后重试。", "error")
+
+    def _auto_reply_toggled(self, checked):
+        title = self._shown
+        app_key = self.app_key_of()
+        if not title:
+            self._refresh_reply_action()
+            return
+        if checked and (not settings.analysis_enabled()
+                        or settings.is_ignored_chat(title, app_key)
+                        or not settings.auto_reply_enabled(title, app_key)):
+            log_event("reply.auto_reply_rejected", chat=title, reason="not_allowed")
+            self.set_status("需先开启生成建议并把当前会话加入分析白名单，才能开启自动回复。", "warning")
+            self._refresh_reply_action()
+            return
+        try:
+            settings.set_auto_reply_permission(title, bool(checked), app_key=app_key)
+        except Exception:
+            log_event("reply.auto_reply_save_failed", level="error", exc_info=True, chat=title)
+            self.set_status("自动回复设置保存失败，请检查配置文件是否可写。", "error")
+            self._refresh_reply_action()
+            return
+        log_event("reply.auto_reply_toggled", chat=title, allowed=bool(checked))
+        self._refresh_reply_action()
+        self.set_status(
+            "已开启自动回复：只有微信当前打开该会话且输入框为空时才会自动发送推荐回复。"
+            if checked else "已关闭自动回复：新消息仍会生成建议，但不会自动发送。", "success")
+
     def _refresh_reply_action(self):
         """手动回复/发起聊天的可用性，以及“是否有未回消息”的明确提示。"""
         if not hasattr(self, "replyNowButton") or not hasattr(self, "pendingNote"):
@@ -2400,6 +2461,26 @@ class Overlay:
         pending = self.unanswered.get(title, 0) if title else 0
         self.replyNowButton.setEnabled(can and idle and who == "her")
         self.startChatButton.setEnabled(can and idle)
+        if hasattr(self, "topicButton"):
+            self.topicButton.setEnabled(can and idle and bool(self.feeds.get(title)))
+        allowed = bool(title) and settings.auto_reply_allowed(title, app_key)
+        if hasattr(self, "autoReplySwitch"):
+            self.autoReplySwitch.blockSignals(True)
+            self.autoReplySwitch.setChecked(can and allowed)
+            self.autoReplySwitch.blockSignals(False)
+            self.autoReplySwitch.setEnabled(can)
+            self.autoReplySwitch.setToolTip(
+                ("当前会话自动回复：开启后，新消息生成的推荐回复会在微信当前会话且输入框为空时自动发送；"
+                 "不切换会话、不激活窗口、不模拟鼠标键盘。")
+                if can else "需先开启生成建议并把当前会话加入分析白名单，才能开启自动回复。")
+        if hasattr(self, "autoReplyNote"):
+            if can and allowed:
+                self.autoReplyNote.setText(
+                    "自动回复已开启：新消息生成的推荐回复会自动发送；需微信当前打开该会话且输入框为空。")
+            elif can:
+                self.autoReplyNote.setText("自动回复已关闭：新消息仍会生成建议，但不会自动发送。")
+            else:
+                self.autoReplyNote.setText("自动回复不可用：需先开启生成建议并加入分析白名单。")
         if not title:
             note, color = "先选择一个会话。", _MUTED
         elif not analysis_on:
@@ -2420,7 +2501,9 @@ class Overlay:
         qss = f"BodyLabel {{ color: {color}; background: transparent; }}"
         setCustomStyleSheet(self.pendingNote, qss, qss)
         self.replyNowButton.setToolTip(
-            "按对方最近的消息生成回复建议；不会自动发送"
+            ("按对方最近的消息生成回复建议；自动回复已开启，推荐候选会自动发送"
+             if can and allowed
+             else "按对方最近的消息生成回复建议；不会自动发送")
             if can and who == "her"
             else ("对方目前没有新的未回消息" if can and who != "her"
                   else "当前会话不在分析白名单或生成建议已关闭"))
@@ -2657,7 +2740,8 @@ class Overlay:
             self.set_busy(False)
             return
         opener = result.get("kind") == "opener"
-        no_reply = result.get("reply_required") is False and not opener
+        topic = result.get("kind") == "topic"
+        no_reply = result.get("reply_required") is False and not opener and not topic
         self._no_reply_reason = (redact_text(result.get("no_reply_reason") or "对方已结束话题，本轮无需回复")
                                  if no_reply else "")
         self.cands = [] if no_reply else result["candidates"]
@@ -2678,20 +2762,22 @@ class Overlay:
         for position, index in enumerate(order):
             card = _ReplyCard(self, index, recommended=ranking_valid and index == best,
                               number=position + 1, score=scores[index],
-                              kind="开场" if opener else "回复")
+                              kind="开场" if opener else "话题" if topic else "回复")
             self.replyBox.addWidget(card)
             self.cards.append(card)
         reply_to = result.get("reply_to")
         self.insightTitle.setText(
             "主动开场 · 结合最近聊天与朋友圈" if opener
+            else "换个话题 · 先接住对方再轻轻转向" if topic
             else f"对话参考 · 回复给 {reply_to}" if reply_to else "对话参考")
         answers = result.get("answers") or {}
         self.summary.setText(
             "建议：本轮无需回复" if no_reply
             else ("开场目标：" + (result.get("goal") or "自然开启对话，不突兀、不施压"))
-            if opener else "建议：" + _choice(answers, "best_action"))
-        self.intent.setVisible(not opener)
-        self.tension.setVisible(not opener)
+            if opener else ("话题目标：" + (result.get("goal") or "先接住对方，再自然换个方向"))
+            if topic else "建议：" + _choice(answers, "best_action"))
+        self.intent.setVisible(not opener and not topic)
+        self.tension.setVisible(not opener and not topic)
         self.intent.setText("可能意图 · " + _choice(answers, "true_intent") +
                             "\n可能需要 · " + _choice(answers, "she_needs"))
         score = (answers.get("danger_level") or {}).get("score")
@@ -2707,10 +2793,18 @@ class Overlay:
         self.referenceNote.setVisible((bool(self.cands) or no_reply) and not self._compact)
         self.updated.setText(datetime.now().strftime("%H:%M") + " 更新")
         warnings = result.get("warnings") or []
+        auto = result.get("auto_reply") or {}
         if no_reply:
             self.set_status(self._no_reply_reason, "success")
-        elif opener and self.cands:
-            self.set_status("已生成主动开场建议，选一条复制或填入后自行发送", "success")
+        elif (opener or topic) and self.cands:
+            self.set_status(
+                "已生成主动开场建议，选一条复制或填入后自行发送" if opener
+                else "已生成换话题建议：先轻轻接住对方，再自然转向；选一条复制或填入后自行发送",
+                "success")
+        elif self.cands and auto.get("sent"):
+            self.set_status(auto.get("message") or "已自动发送推荐回复。", "success")
+        elif self.cands and auto.get("message"):
+            self.set_status(auto["message"], "warning")
         elif self.cands and not ranking_valid:
             self.set_status("排序不可用，第一条候选将作为默认选项", "warning")
         elif self.cands and result.get("fallback_used"):

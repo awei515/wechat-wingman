@@ -2,6 +2,14 @@
 
 ## 未发布（2026-12-19）
 
+### 按会话自动回复与「换个话题」
+
+- 聊天页新增「换个话题」按钮：通过 `core/draft.py` 的 `draft_topics` 生成 3 条候选，要求先轻轻接住对方上一句，再自然转向新话题；保留关系、关键信息、风格、时间和天气上下文，不自动发送，手动生成请求不触发自动回复。
+- 聊天页新增按会话的「自动回复」开关，默认关闭，持久化在 `config.json` 的 `auto_reply_permissions`，不会打开或修改白名单；开关状态、不可用原因和发送结果在聊天页显示。
+- 自动回复只处理自动生成的新消息建议：`start_analyze(..., automatic=True)` 记录请求版本，`drain` 在结果到达后调用 `maybe_auto_send`；只有生成建议开启、会话在白名单且未忽略、该会话已开启自动回复、悬浮窗与微信当前会话一致、输入框为空、结果非手动请求且不需要「本轮无需回复」时才发送。
+- `app/wechat_input.py` 新增 `send_wechat_message`：用 UI Automation 校验微信 `chat_input_field` 的标题与输入框为空，写入推荐候选并回读校验，再通过 `InvokePattern` 点击同一窗口 `mmui::ChatInputView` 的「发送」按钮；输入框已有草稿时绝不覆盖，发送按钮缺失/不可用/失败时保留候选并提示手动检查。不切换会话、不激活窗口、不移动鼠标、不模拟键盘。
+- 新增自动回复发送守卫、drain 集成、UIA 发送拒绝条件、`draft_topics` 提示与候选测试；README、ARCHITECTURE、PRIVACY、TROUBLESHOOTING、NOTICE 同步说明新的默认边界与受保护自动发送条件。
+
 ### 国内平台公开账号检索
 
 - 新增 `app/cn_lookup.py`：在原有 11 个主流平台之外，用同一组微信昵称/微信号查询微博与哔哩哔哩公开账号。微博通过匿名访客 cookie 查询 `screen_name` 公开资料；哔哩哔哩获取基础 cookie 后使用公开搜索接口，只保留昵称完全一致的用户。不登录账号、不保存 cookie、不访问微信。

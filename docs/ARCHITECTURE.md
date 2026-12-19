@@ -10,7 +10,7 @@ WeFlow CLI（只读）→ app/worker.py（数据子进程）→ main.py（控制
                                                    └─ app/overlay.py（悬浮窗）
 ```
 
-**没有截图、OCR、鼠标/键盘模拟、窗口激活、自动切换、自动发送或微信数据库写入。** 应用调用本机 WeFlow CLI 获取聊天数据。Windows UI Automation 只用于两件事：每秒读取当前聊天输入框标题让悬浮窗跟随，以及用户点击「填入」时读取/写入当前输入框（不发送）；由 `app/wechat_input.py` 封装。WeFlow 联系人库只由 `app/wechat_contacts.py` 以只读 SQLCipher 连接查询昵称和微信号。
+**没有截图、OCR、鼠标/键盘模拟、窗口激活、自动切换或微信数据库写入。** 应用调用本机 WeFlow CLI 获取聊天数据。Windows UI Automation 用于：每秒读取当前聊天输入框标题让悬浮窗跟随；用户点击「填入」时读取/写入当前输入框（不发送）；用户为某会话手动开启自动回复且条件满足时写入候选并点击发送按钮。后两项由 `app/wechat_input.py` 封装，发送前必须校验当前会话标题、输入框为空、生成与自动回复开启、会话在白名单且悬浮窗也查看同一会话。WeFlow 联系人库只由 `app/wechat_contacts.py` 以只读 SQLCipher 连接查询昵称和微信号。
 
 ## 进程与线程
 
@@ -23,8 +23,9 @@ WeFlow CLI（只读）→ app/worker.py（数据子进程）→ main.py（控制
   - 会话列表来自 worker 的 `sessions` 事件；非白名单会话不会进入 `chats` 状态。
   - 收到 `chat` 数据后更新该会话的历史与版本号；同一数据签名去重，不重复触发。`tick()` 末尾调用 `maybe_auto_analyze()`：只有当前微信会话与悬浮窗正在查看的会话一致、该会话在白名单、最后一条是对方消息、分析开关开启、模型就绪且当前版本尚未分析时，才调用 `start_analyze(..., manual=False)`；同一版本不会重复，忙时不排队。不会为后台会话自动调用模型。
   - 用户选择悬浮窗里的会话时只改变界面视角，不激活或切换微信。后台线程 `current_chat_watch` 每秒调用 `wechat_input.current_wechat_chat_title()` 读取微信当前聊天输入框的标题，通过 `current_chat_queue` 回到主线程；标题属于 WeFlow `sessions` 白名单时，`_follow_current_chat()` 调用 `Overlay.follow_chat()`，只切换悬浮窗的查看对象。标题为空、不在白名单或不在会话列表时不跟随。整个流程不激活、不点击、不切换微信。
-  - 当前白名单会话收到对方新消息时自动生成建议；「回复」「发起聊天」也可由用户显式点击触发。候选卡片提供「复制」「填入」两个按钮。自动生成不是自动发送。
-  - 手动「填入」：`Overlay._fill` → `main.fill_reply(text, title)` → `app.wechat_input.fill_wechat_input`。它用 Windows UI Automation 找到微信窗口中的 `chat_input_field`，先核对输入框 `Name` 与悬浮窗正在展示的会话标题一致，再读取当前草稿、换行追加候选、写回并回读校验。不激活窗口、不移动鼠标、不按键、不切换会话、不发送；标题不一致、输入框只读或不可用时拒绝并提示，避免把候选填到别的会话。
+- 当前白名单会话收到对方新消息时自动生成建议；「回复」「发起聊天」「换个话题」可由用户显式点击触发。候选卡片提供「复制」「填入」两个按钮。自动生成不是自动发送；「换个话题」通过 `draft_topics` 用同一套时间/天气/关系/风格上下文生成 3 条先接住对方再自然转向的候选，不改变自动生成逻辑。
+- 手动「填入」：`Overlay._fill` → `main.fill_reply(text, title)` → `app.wechat_input.fill_wechat_input`。它用 Windows UI Automation 找到微信窗口中的 `chat_input_field`，先核对输入框 `Name` 与悬浮窗正在展示的会话标题一致，再读取当前草稿、换行追加候选、写回并回读校验。不激活窗口、不移动鼠标、不按键、不切换会话、不发送；标题不一致、输入框只读或不可用时拒绝并提示，避免把候选填到别的会话。
+- 自动回复：聊天页 `autoReplySwitch` 只修改当前会话的 `auto_reply_permissions`，默认关闭。`maybe_auto_analyze` 以 `automatic=True` 启动分析并记录 `chat["auto_request_rev"]`；`drain` 收到自动结果后调用 `main.maybe_auto_send`，要求结果不是手动触发、生成建议开启、会话在白名单且未忽略、`auto_reply_allowed(title)` 为真、悬浮窗当前会话与标题一致、`reply_required` 非假，才把 `best_index` 对应的候选交给 `app.wechat_input.send_wechat_message`：先校验微信当前输入框 `Name` 与标题一致且内容为空，写入候选并回读校验，再用 `InvokePattern` 点击同一聊天窗口 `mmui::ChatInputView` 内的「发送」按钮；成功后确认输入框已清空。任何前置条件不满足都跳过，不切会话、不激活窗口、不移动鼠标或模拟键盘；输入框已有草稿时绝不覆盖。
   - 长上下文分析通过 `full_history` 调用 WeFlow 完整历史，并用 `app.message_store.align_messages` 对齐去重。
 - **公开账号自动检索**：`Overlay._switch_to` 调用 `on_chat_opened(title)`；主进程检查白名单、自动检索开关和会话是否为群聊，从 `sessions` 取该联系人的 `username`（wxid），在后台线程中调用 `wechat_contacts.resolve_identity(username)`：只读打开 WeFlow 配置指向的加密联系人库 `contact.db`，用 `cryptography` 解密 WeFlow 配置里的 `contactKey`（PBKDF2-HMAC-SHA256 + AES-GCM），再 `SELECT nick_name, alias ... WHERE username=?`。只把**微信昵称**和**微信号**作为查询词，`remark`/会话显示名不参与；每个词调用一次 `sherlock_lookup.lookup()`，命令通过多个 `--site` 参数限定为 `MAINSTREAM_SITES` 中的 11 个主流平台（GitHub、Twitter、Instagram、YouTube、Reddit、TikTok、LinkedIn、Telegram、Pinterest、threads、Bluesky），不再扫描 Sherlock 默认的数百个站点；同时调用 `cn_lookup.lookup()` 查询微博与哔哩哔哩公开接口：微博通过匿名访客 cookie 查 `screen_name` 资料，哔哩哔哩获取基础 cookie 后搜索 `bili_user`，只保留昵称完全一致的用户。两路结果按站点和 URL 合并去重并标注来源（`via`）；某一平台失败写入 `warnings`，只有某查询词的 Sherlock 与国内平台都失败才计入该词失败，所有查询词都失败才显示错误。没有可用查询词时直接提示，不回退到显示名。结果通过线程安全队列回到 `tick`，写入 `config.json` 的 `sherlock_lookups` 并刷新 `Overlay`。同一会话同时只运行一次；自动打开时已有带 `queries` 的结果不会重跑，旧版按显示名保存的结果会重查一次。用户点结果下方「重新检索」时，`Overlay._retry_sherlock` 调用 `main.retry_sherlock(title)`：重新校验标题属于白名单私聊、`sessions` 已加载且有该联系人的 `username`，不受自动检索开关和已有结果限制，加入 `_sherlock_running` 后再次运行同样的联系人身份解析与 11 站及国内平台查询，结果显示为「检索中…」并禁用按钮，完成后覆盖保存并刷新；正在运行时再次点击不会启动第二个线程。界面通过 `QDesktopServices` 仅在用户单击链接时用系统浏览器打开 http/https 结果。该线程不操作微信、不移动鼠标。
 - **悬浮窗 `app/overlay.py`**：Qt 界面、会话列表、白名单、设置、回复卡片、关系雷达。它不依赖已删除的 capture/fill/ocr 模块；填入委托给 `app.wechat_input`。
@@ -42,7 +43,7 @@ WeFlow CLI（只读）→ app/worker.py（数据子进程）→ main.py（控制
 ## 本地数据
 
 - 不创建聊天数据库；不截图、不缓存消息图片。
-- 手动「填入」时只在内存中临时读取微信当前会话标题和输入框草稿（用于防止串会话、保留原草稿），写入并回读校验后不保存、不上传；不调用微信数据库。
+- 手动「填入」或自动回复时只在内存中临时读取微信当前会话标题和输入框草稿（用于防止串会话、保留原草稿/确认输入框为空），写入并回读校验后不保存、不上传；不调用微信数据库。
 - 当前会话跟随线程只读取微信输入框控件的标题（`Name`）用于匹配白名单会话，不保存标题历史。
 - 联系人解析只读打开 WeFlow 的 `contact.db`（`mode=ro` + `PRAGMA query_only=ON`），只取 `nick_name`、`alias`，不复制、不修改数据库，也不读取备注用于查询。
 - `config.json` 保存白名单、忽略列表、目标关系、用户填写/提取的关键信息、窗口与模型设置等配置；`sherlock_lookups` 还会保存 wxid、昵称/微信号查询词、结果 URL 与时间，供再次打开时展示。
@@ -53,4 +54,4 @@ WeFlow CLI（只读）→ app/worker.py（数据子进程）→ main.py（控制
 
 - 运行依赖：PySide6-Fluent-Widgets、pillow、sherlock-project、uiautomation（及传递依赖 comtypes）、sqlcipher3-wheels、cryptography 和模型 SDK（openai、typesafe-sdk、anthropic、google-genai）。
 - 外部依赖：用户自行安装的 WeFlow CLI（不随项目分发）。
-- 已移除：RapidOCR、onnxruntime、windows-capture、winsdk、app.capture、app.ocr、app.fill、app.media、app.history_reader、app.debugwin、app.chatapps 及鼠标/窗口探针。`app.fill` 的鼠标模拟和自动发送不再存在；新增的 `app.wechat_input` 只做用户点击后的输入框写入。
+- 已移除：RapidOCR、onnxruntime、windows-capture、winsdk、app.capture、app.ocr、app.fill、app.media、app.history_reader、app.debugwin、app.chatapps 及鼠标/窗口探针。`app.fill` 的鼠标模拟不再存在；`app.wechat_input` 只通过 UI Automation 做用户点击后的输入框写入，以及用户显式开启自动回复后的受保护发送。

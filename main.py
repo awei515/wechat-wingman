@@ -20,7 +20,7 @@ from app.message_store import align_messages
 from app.overlay import Overlay
 from app.version import VERSION
 from core.engine import analyze
-from core.draft import draft_openers
+from core.draft import draft_openers, draft_topics
 from core.relationship import format_for_model
 from core.keyinfo import extract_key_info, merge_key_info
 from core.diagnostics import configure_logging, log_event, log_step, redact_text, shutdown_logging
@@ -413,13 +413,72 @@ def opener_bg(title, revision, messages):
             results.put(("err", redact_text(f"开场建议生成失败: {e}"), title, revision))
 
 
+def topic_bg(title, revision, messages):
+    """后台生成换话题建议：先轻轻接住对方，再自然转向新话题。"""
+    with log_event_guard(title, revision), \
+            retry_cancel_guard(lambda: chat_of(title)["rev"] != revision):
+        try:
+            raw_msgs, flow_count, is_group = full_history(title, messages)
+            record_key_info(title, raw_msgs)
+            signals = ""
+            moments = []
+            try:
+                if not is_group:
+                    relation = wechat_data.relationship_data(
+                        title, limit=120, moments_limit=0, timeout=20.0)
+                    signals = format_for_model(relation.get("metrics") or {})
+                    moments = relation.get("moments") or []
+            except Exception:
+                log_event("topic.signals_unavailable", level="warning", exc_info=True)
+            memory = key_info_text(title)
+            if memory:
+                signals = (signals + "\n\n" + memory).strip() if signals else memory
+            relationship = settings.relationship_for(title)
+            goal = settings.target_relationship_for(title)
+            analysis_msgs = model_history(raw_msgs)
+            notes = (settings.key_info_for(title, "wechat").get("notes") or "")
+            weather = weather_for_model(raw_msgs, moments, is_group=is_group, notes=notes)
+            candidates = draft_topics(
+                analysis_msgs, relationship,
+                provider=settings.draft_provider(),
+                model=settings.draft_model() or None,
+                base_url=settings.draft_base_url() or None,
+                timeout=30,
+                keep=max(20, settings.context()),
+                style=settings.style(),
+                thinking=settings.thinking(),
+                signals=signals,
+                target_relationship=goal,
+                weather=weather,
+            )
+            result = {
+                "kind": "topic",
+                "candidates": candidates,
+                "best_index": 0,
+                "scores": [None] * len(candidates),
+                "ranking_valid": bool(candidates),
+                "reply_required": True,
+                "answers": {},
+                "reply_to": None,
+                "goal": goal or relationship,
+                "warnings": [],
+            }
+            log_event("topic.result_queued", chat=title, candidate_count=len(candidates),
+                      message_count=len(analysis_msgs), weflow_messages=flow_count)
+            results.put(("topic", result, title, revision))
+        except Exception as e:
+            log_event("topic.error_queued", level="error", exc_info=True,
+                      error_type=type(e).__name__, http_status=getattr(e, "status", None))
+            results.put(("err", redact_text(f"换话题建议生成失败: {e}"), title, revision))
+
+
 def check_update_bg():
     r = update.check_latest(VERSION)
     if r:
         update_result.put(r)
 
 
-def start_analyze(title, msgs, manual=False):
+def start_analyze(title, msgs, manual=False, automatic=False):
     chat = chat_of(title)
     chat["analysis_block_reason"] = ""
     log_event("analysis.requested", chat=title, revision=chat["rev"], message_id=chat["latest_id"],
@@ -455,6 +514,7 @@ def start_analyze(title, msgs, manual=False):
         if ov is not None:
             ov.set_status(chat["analysis_block_reason"], "warning")
         return False
+    chat["auto_request_rev"] = chat["rev"] if automatic else -1
     chat["analysis_requested_rev"] = chat["rev"]
     state["busy"] = True
     state["analysis_task"] = (title, chat["rev"])
@@ -531,7 +591,7 @@ def maybe_auto_analyze():
         return False
     log_event("analysis.auto_requested", chat=title, revision=chat["rev"],
               message_id=chat["latest_id"], message_count=len(chat["history"]))
-    return start_analyze(title, list(chat["history"]), manual=False)
+    return start_analyze(title, list(chat["history"]), manual=False, automatic=True)
 
 
 def fill_reply(text, title):
@@ -540,6 +600,41 @@ def fill_reply(text, title):
     log_event("reply.manual_fill", level="info" if ok else "warning",
               chat=title or "", ok=ok, text_length=len(str(text or "")))
     return ok, message
+
+
+def maybe_auto_send(title, revision, payload):
+    """仅对自动触发的回复请求、在用户已授权且微信当前会话完全匹配时发送推荐候选。"""
+    chat = chat_of(title)
+    if chat.get("auto_request_rev") != revision:
+        return None
+    chat["auto_request_rev"] = -1
+    if payload.get("manual_request") or payload.get("reply_required") is False:
+        return None
+    if not settings.analysis_enabled():
+        return None
+    if chat_is_ignored(title) or not chat_in_whitelist(title):
+        return None
+    if not settings.auto_reply_allowed(title):
+        return None
+    if ov is None or ov.current_chat() != title:
+        return None
+    raw = payload.get("candidates") or []
+    best = payload.get("best_index", 0)
+    if not isinstance(best, int) or isinstance(best, bool) or not 0 <= best < len(raw):
+        best = 0
+    text = str(raw[best] or "").strip() if raw else ""
+    if not text:
+        text = next((str(c or "").strip() for c in raw if str(c or "").strip()), "")
+    if not text:
+        return None
+    try:
+        ok, message = wechat_input.send_wechat_message(text, title)
+    except Exception:
+        log_event("reply.auto_send_failed", level="error", exc_info=True, chat=title, revision=revision)
+        return {"sent": False, "message": "自动发送失败，请手动检查微信输入框和会话。"}
+    log_event("reply.auto_sent", level="info" if ok else "warning",
+              chat=title, revision=revision, ok=ok)
+    return {"sent": bool(ok), "message": message}
 
 
 def start_chat(title):
@@ -568,6 +663,7 @@ def start_chat(title):
     chat = chat_of(title)
     state["rerun"] = None
     chat["rev"] += 1
+    chat["auto_request_rev"] = -1
     state["busy"] = True
     state["analysis_task"] = (title, chat["rev"])
     ov.set_busy(True)
@@ -575,6 +671,46 @@ def start_chat(title):
     log_event("opener.requested", chat=title, revision=chat["rev"],
               message_count=len(chat["history"]), goal=settings.target_relationship_for(title))
     threading.Thread(target=opener_bg, args=(title, chat["rev"], list(chat["history"])), daemon=True).start()
+    return True
+
+
+def start_topic(title):
+    """用户点「换个话题」：先接住对方，再生成 3 条自然转向的新话题消息。"""
+    title = str(title or "").strip()
+    if not title or ov is None:
+        return False
+    if not settings.analysis_enabled():
+        ov.set_status("生成建议已关闭，无法生成换话题建议。", "warning")
+        return False
+    if chat_is_ignored(title):
+        ov.set_status("当前会话已忽略，不参与分析。", "idle")
+        return False
+    if not chat_in_whitelist(title):
+        ov.set_status("当前会话不在分析白名单，不分析。", "idle")
+        return False
+    if state["analysis_task"] is not None:
+        if state["analysis_task"][0] == title:
+            ov.set_status("正在生成建议，请稍候…", "idle")
+        else:
+            ov.set_status("正在处理另一个会话，请稍候再点「换个话题」。", "idle")
+        return False
+    if not settings.models_ready():
+        ov.set_status("模型配置不完整，请先在设置中补全当前判断策略和起草模型配置。", "warning")
+        return False
+    chat = chat_of(title)
+    if not chat["history"]:
+        ov.set_status("还没有聊天记录；可以先点「发起聊天」生成开场白。", "idle")
+        return False
+    state["rerun"] = None
+    chat["rev"] += 1
+    chat["auto_request_rev"] = -1
+    state["busy"] = True
+    state["analysis_task"] = (title, chat["rev"])
+    ov.set_busy(True)
+    ov.set_status("正在想一个自然的新话题…", "busy")
+    log_event("topic.requested", chat=title, revision=chat["rev"],
+              message_count=len(chat["history"]), goal=settings.target_relationship_for(title))
+    threading.Thread(target=topic_bg, args=(title, chat["rev"], list(chat["history"])), daemon=True).start()
     return True
 
 
@@ -970,12 +1106,16 @@ def drain():
             state["analysis_task"] = None
             if ov is not None:
                 ov.set_busy(False)
-        if kind in ("ok", "opener"):
+        if kind in ("ok", "opener", "topic"):
             if chat["rev"] != revision:
                 log_event("analysis.stale_result", chat=title, revision=revision, current=chat["rev"])
                 continue
             chat["result"] = payload
             chat["analysis_requested_rev"] = revision
+            if kind == "ok" and not payload.get("manual_request"):
+                auto = maybe_auto_send(title, revision, payload)
+                if auto is not None:
+                    payload["auto_reply"] = auto
             if ov is not None and title == ov.current_chat() and not chat_is_ignored(title):
                 ov.show(payload)
             if payload.get("manual_request"):
@@ -1049,7 +1189,7 @@ if __name__ == "__main__":
                  on_logging_change=on_logging_settings_changed,
                  known_chats_of=known_wechat_chats,
                  on_delete_local=delete_local_chat,
-                 on_generate=manual_reply, on_start_chat=start_chat,
+                 on_generate=manual_reply, on_start_chat=start_chat, on_start_topic=start_topic,
                  on_fill=fill_reply,
                  on_clear_all=clear_all_local_history,
                  on_chat_opened=on_chat_opened,

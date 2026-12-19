@@ -21,6 +21,7 @@ messages.sqlite3-*
 # Temporary files, probes and screenshots
 /tmp*/
 /.tmp/
+@AutomationLog.txt
 /*.png
 wechat_probe.png
 

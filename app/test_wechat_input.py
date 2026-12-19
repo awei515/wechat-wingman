@@ -226,5 +226,129 @@ class OverlayFillTests(unittest.TestCase):
         self.assertIn("没有启用", statuses[0][0])
 
 
+class FakeInvokePattern:
+    def __init__(self, pattern, *, result=True, fail=False):
+        self.pattern = pattern
+        self.result = result
+        self.fail = fail
+        self.calls = []
+
+    def Invoke(self, waitTime=0.5):
+        self.calls.append(waitTime)
+        if self.fail:
+            raise RuntimeError("invoke failed")
+        if self.result:
+            self.pattern._value = ""
+        return self.result
+
+
+class FakeSendGroup:
+    def __init__(self, button=None, *, exists=True):
+        self.button = button
+        self._exists = exists
+        self.button_args = None
+
+    def Exists(self, timeout, interval):
+        return self._exists
+
+    def ButtonControl(self, **kwargs):
+        self.button_args = kwargs
+        return self.button
+
+
+class FakeSendButton:
+    def __init__(self, invoke):
+        self.invoke = invoke
+        self.IsEnabled = True
+
+    def Exists(self, timeout, interval):
+        return True
+
+    def GetInvokePattern(self):
+        return self.invoke
+
+
+class FakeSendWindow(FakeWindow):
+    def __init__(self, field, group):
+        super().__init__(field)
+        self.group = group
+        self.group_args = None
+
+    def GroupControl(self, **kwargs):
+        self.group_args = kwargs
+        return self.group
+
+
+class WechatSendTests(unittest.TestCase):
+    def make_send(self, *, title="测试会话", value="", readonly=False,
+                  group_exists=True, button_exists=True, invoke_result=True,
+                  invoke_fail=False):
+        pattern = FakePattern(value, readonly=readonly)
+        self.pattern = pattern
+        field = FakeField(title, pattern)
+        self.invoke = FakeInvokePattern(pattern, result=invoke_result, fail=invoke_fail)
+        button = FakeSendButton(self.invoke)
+        self.button = button
+        group = FakeSendGroup(button if button_exists else None, exists=group_exists)
+        self.group = group
+        window = FakeSendWindow(field, group)
+        self.window = window
+        self.auto = FakeAuto(window)
+
+    def send(self, text="晚点聊", title="测试会话"):
+        with mock.patch.object(wechat_input, "_load_uiautomation", return_value=self.auto):
+            return wechat_input.send_wechat_message(text, title)
+
+    def test_send_empty_matching_input_and_invoke_button(self):
+        self.make_send()
+        ok, message = self.send()
+        self.assertTrue(ok)
+        self.assertIn("已自动发送", message)
+        self.assertEqual(self.pattern.set_calls, ["晚点聊"])
+        self.assertEqual(self.invoke.calls, [0.3])
+        self.assertEqual(self.group.button_args, {"Name": "发送"})
+        self.assertEqual(self.window.group_args, {"ClassName": "mmui::ChatInputView"})
+
+    def test_send_refuses_existing_draft_without_overwriting(self):
+        self.make_send(value="还没发出去")
+        ok, message = self.send()
+        self.assertFalse(ok)
+        self.assertIn("已有未发送内容", message)
+        self.assertEqual(self.pattern.set_calls, [])
+        self.assertEqual(self.invoke.calls, [])
+
+    def test_send_refuses_wrong_chat_and_readonly_input(self):
+        self.make_send(title="别人")
+        ok, message = self.send()
+        self.assertFalse(ok)
+        self.assertIn("不一致", message)
+
+        self.make_send(readonly=True)
+        ok, message = self.send()
+        self.assertFalse(ok)
+        self.assertIn("不可编辑", message)
+        self.assertEqual(self.pattern.set_calls, [])
+
+    def test_send_without_button_leaves_candidate_in_input(self):
+        self.make_send(group_exists=False)
+        ok, message = self.send()
+        self.assertFalse(ok)
+        self.assertIn("候选已填入输入框", message)
+        self.assertEqual(self.pattern.set_calls, ["晚点聊"])
+        self.assertEqual(self.invoke.calls, [])
+
+    def test_send_failure_is_reported(self):
+        self.make_send(invoke_result=False)
+        ok, message = self.send()
+        self.assertFalse(ok)
+        self.assertIn("自动发送未成功", message)
+        self.assertEqual(self.pattern.set_calls, ["晚点聊"])
+
+        self.make_send(invoke_fail=True)
+        ok, message = self.send()
+        self.assertFalse(ok)
+        self.assertIn("自动发送失败", message)
+
+
 if __name__ == "__main__":
     unittest.main()
