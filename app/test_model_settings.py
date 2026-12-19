@@ -248,6 +248,19 @@ class ModelSettingsTests(unittest.TestCase):
         for name in ("media_mode", "vision_upload", "vision_provider", "vision_model", "vision_base_url"):
             self.assertEqual(data[name], config[name])
 
+    def test_emoji_defaults_on_and_saves_off(self):
+        with patch.object(settings, "_read", side_effect=lambda name, default=None: default):
+            self.assertTrue(settings.emoji_enabled())
+        config = self._config(emoji_enabled=False)
+        with patch.object(settings, "_read", side_effect=lambda name, default=None: config.get(name, default)), \
+                patch.object(settings, "_read_env", return_value=""), patch("builtins.open", mock_open()), \
+                patch.object(settings.json, "dump") as dump:
+            self.assertFalse(settings.emoji_enabled())
+            settings.save(emoji_on=True)
+            self.assertTrue(dump.call_args.args[0]["emoji_enabled"])
+            settings.save(logging_level_text="DEBUG")
+            self.assertFalse(dump.call_args.args[0]["emoji_enabled"])
+
 
 if __name__ == "__main__":
     unittest.main()

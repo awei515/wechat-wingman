@@ -33,7 +33,7 @@ SYSTEM = (
     "- 不总结、不复述对方的话，也不解释自己为什么这么回；\n"
     "- 不用「首先」「其次」「另外」「总之」；不用「亲」「您」「希望」「祝」「加油哦」这类客套；\n"
     "- 不排比、不对仗、不凑三段式；\n"
-    "- 句尾别习惯性加句号，能不加标点就不加；感叹号和 emoji 只有 me 自己平时用才用；\n"
+    "- 句尾别习惯性加句号，能不加标点就不加；感叹号克制使用，是否使用 emoji 以表情规则为准；\n"
     "- 允许不完整的句子、口头语、长短错落；别每条都以「好」「嗯」开头；\n"
     "- 三条不是「温暖版／负责版／行动版」的模板，是同一个人在三个心情下随手打的，"
     "长短不一，其中一条可以很短（几个字）。\n"
@@ -81,6 +81,16 @@ TOPICS_SYSTEM = (
     "风格：优先模仿 me 的用词、句长、标点和语气习惯；没有风格样本时就用自然、真实的微信口吻，简短、有来有回。\n"
     "输出：只输出一个 JSON 数组，恰好 3 个字符串，别的什么都别写；不要带「me:」之类的前缀。"
 )
+
+EMOJI_ON_RULE = (
+    "表情规则：三条候选里可以自然使用常见 emoji（每条 0-2 个即可，不要每条都加，"
+    "也不要用 emoji 代替主要文字；对方在说严肃或难过的事时少用或不用）。"
+)
+EMOJI_OFF_RULE = "表情规则：这次不要使用任何 emoji 表情或颜文字。"
+
+
+def _emoji_rule(emoji: bool) -> str:
+    return EMOJI_ON_RULE if emoji else EMOJI_OFF_RULE
 
 
 def _clean(x: str) -> str:
@@ -198,7 +208,8 @@ def draft_candidates(messages: list, relationship: str, provider: str = "deepsee
                      timeout: float = 30, keep: int = 10,
                      reply_to: str | None = None, style: str = "", thinking: bool = False,
                      guidance: str | None = None, signals: str = "",
-                     target_relationship: str = "", weather: str = "") -> list[str]:
+                     target_relationship: str = "", weather: str = "",
+                     emoji: bool = True) -> list[str]:
     """messages: [(from, text)] 或 [(from, text, name)]，from ∈ {her, me}，name = 群里的发言人；
     只看最近 keep 条。返回最多 3 条中文候选（过滤后可能是 0 条，调用方要处理）。
 
@@ -234,7 +245,7 @@ def draft_candidates(messages: list, relationship: str, provider: str = "deepsee
         user += "\n\n" + signals.strip()
     user += "\n\n输出恰好 3 条候选，JSON 数组，每条一句。"
     key = _api_key(LLM_ENV)  # 起草只有这一把 key，换来源不用重填
-    system = with_current_time(SYSTEM, weather=weather)
+    system = with_current_time(SYSTEM, weather=weather) + "\n\n" + _emoji_rule(emoji)
     # 1.2：DeepSeek 自己推荐的闲聊档位，0.8 出来的话太板正
     # max_tokens：三句话本来 400 够，但思考过程也算进 max_tokens，开了思考模式 400 会把答案截断
     call = lambda turns: chat(  # noqa: E731 —— 三个参数会变，其余每次都一样
@@ -270,7 +281,8 @@ def draft_openers(messages: list, relationship: str, provider: str = "deepseek",
                   model: str | None = None, base_url: str | None = None,
                   timeout: float = 30, keep: int = 40, style: str = "",
                   thinking: bool = False, signals: str = "",
-                  target_relationship: str = "", weather: str = "") -> list[str]:
+                  target_relationship: str = "", weather: str = "",
+                  emoji: bool = True) -> list[str]:
     """根据最近聊天/朋友圈和关键信息写 3 条主动开场消息；不要求最后一条是对方。"""
     spec = DRAFT_PROVIDERS[provider]
     transcript = "\n".join(_line(m) for m in messages[-keep:]) if messages else "（暂无聊天记录）"
@@ -296,7 +308,7 @@ def draft_openers(messages: list, relationship: str, provider: str = "deepseek",
     user += ("\n\n请写 3 条 me 现在可以主动发出的开场消息。不要提「根据记录/资料/朋友圈」；"
              "不要照抄我最近已经说过的话。输出恰好 3 条候选，JSON 数组，每条一句。")
     key = _api_key(LLM_ENV)
-    system = with_current_time(OPENERS_SYSTEM, weather=weather)
+    system = with_current_time(OPENERS_SYSTEM, weather=weather) + "\n\n" + _emoji_rule(emoji)
     call = lambda turns: chat(  # noqa: E731
         spec.protocol, base_url or spec.base, key, model or spec.default, system, turns,
         temperature=1.0, max_tokens=4000 if thinking else 400, thinking=thinking,
@@ -324,7 +336,8 @@ def draft_topics(messages: list, relationship: str, provider: str = "deepseek",
                  model: str | None = None, base_url: str | None = None,
                  timeout: float = 30, keep: int = 40, style: str = "",
                  thinking: bool = False, signals: str = "",
-                 target_relationship: str = "", weather: str = "") -> list[str]:
+                 target_relationship: str = "", weather: str = "",
+                 emoji: bool = True) -> list[str]:
     """根据当前聊天写 3 条自然换话题的消息；先轻轻接住对方，再转到新话题。"""
     spec = DRAFT_PROVIDERS[provider]
     transcript = "\n".join(_line(m) for m in messages[-keep:]) if messages else "（暂无聊天记录）"
@@ -352,7 +365,7 @@ def draft_topics(messages: list, relationship: str, provider: str = "deepseek",
              "如果对方正在说严肃的事，先真诚回应，不要强行转移；不要照抄我最近已经说过的话；"
              "不要生硬说「不说这个了」「换个话题」。输出恰好 3 条候选，JSON 数组，每条一句。")
     key = _api_key(LLM_ENV)
-    system = with_current_time(TOPICS_SYSTEM, weather=weather)
+    system = with_current_time(TOPICS_SYSTEM, weather=weather) + "\n\n" + _emoji_rule(emoji)
     call = lambda turns: chat(  # noqa: E731
         spec.protocol, base_url or spec.base, key, model or spec.default, system, turns,
         temperature=1.0, max_tokens=4000 if thinking else 400, thinking=thinking,

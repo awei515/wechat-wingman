@@ -272,6 +272,10 @@ def style() -> str:
     """用户自己描述的说话风格（可选，自由文本），只喂给起草模型。默认空 = 只照着最近的消息模仿。"""
     return str(_read("style") or "")
 
+def emoji_enabled() -> bool:
+    """候选回复、开场和换话题文案是否允许适量使用 emoji，默认开启。"""
+    return bool(_read("emoji_enabled", True))
+
 def jev_provider() -> str:
     """判断模型来源：OpenRouter（默认）、TypeSafe 或 OpenAI Decisions。"""
     v = _read("jev_provider")
@@ -660,7 +664,8 @@ def save(relationship_text: str | None = None, context_n: int | None = None, *,
          judge_base_url_text: str | None = None, draft_provider_text: str | None = None,
          llm_key_text: str | None = None, draft_model_text: str | None = None,
          draft_base_url_text: str | None = None, reply_target_on: bool | None = None,
-         style_text: str | None = None, thinking_on: bool | None = None,
+         style_text: str | None = None, emoji_on: bool | None = None,
+         thinking_on: bool | None = None,
          check_update_on: bool | None = None, debug_view_on: bool | None = None,
          logging_enabled_on: bool | None = None, logging_level_text: str | None = None,
          always_on_top_on: bool | None = None,
@@ -714,6 +719,7 @@ def save(relationship_text: str | None = None, context_n: int | None = None, *,
                                  else dict(target_relationships_value)),
         "context": n,
         "style": keep(style_text, "style"),
+        "emoji_enabled": flag(emoji_on, emoji_enabled),
         "jev_provider": jev,
         "jev_model": keep(jev_model_text if jev != "laya" else None, "jev_model"),
         "jev_base_url": keep(jev_base_url_text if jev != "laya" else None, "jev_base_url"),

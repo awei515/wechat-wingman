@@ -2,6 +2,12 @@
 
 ## 未发布（2026-12-19）
 
+### emoji 表情开关
+
+- 设置页「回复偏好」新增「回复中使用 emoji」开关（默认开启）。开启时，回复、开场和换话题候选中可以适量使用常见 emoji（每条 0-2 个，不每条都加，严肃或难过的话题少用或不用）；关闭时完全不用 emoji 或颜文字。
+- `core/draft.py` 的 `draft_candidates`、`draft_openers`、`draft_topics` 和 `core/engine.py:analyze` 新增 `emoji` 参数，`main.py` 按设置传入；表情规则以系统提示词追加，不改变候选排序、自动回复守卫或数据读取边界。
+- 新增 emoji 提示词、设置保存与关闭 emoji 测试；更新 README 与架构说明。
+
 ### 公开账号检索结果显示与乱码修复
 
 - `Overlay._render_sherlock` 不再只显示前 8 条：全部结果放入可滚动的 `QTextBrowser` 中，微博、哔哩哔哩等国内平台结果置顶并分为「国内平台」「海外平台」两组；链接仅在用户点击时由系统浏览器打开。

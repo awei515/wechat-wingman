@@ -337,7 +337,8 @@ def analyze_bg(msgs, title, revision, reply_to=None, message_id=None, manual=Fal
                                  llm_judge_api_key=judge["api_key"],
                                  signals=signals,
                                  target_relationship=settings.target_relationship_for(title),
-                                 weather=weather)
+                                 weather=weather,
+                                 emoji=settings.emoji_enabled())
             if manual:
                 result["manual_request"] = True
             log_event("analysis.result_queued", candidate_count=len(result.get("candidates") or []),
@@ -391,6 +392,7 @@ def opener_bg(title, revision, messages):
                 signals=signals,
                 target_relationship=goal,
                 weather=weather,
+                emoji=settings.emoji_enabled(),
             )
             result = {
                 "kind": "opener",
@@ -450,6 +452,7 @@ def topic_bg(title, revision, messages):
                 signals=signals,
                 target_relationship=goal,
                 weather=weather,
+                emoji=settings.emoji_enabled(),
             )
             result = {
                 "kind": "topic",

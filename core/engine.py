@@ -45,7 +45,7 @@ def analyze(messages: list, relationship: str, model: str | None = None,
             llm_judge_base_url: str | None = None, llm_judge_api_key: str = "",
             jev_base_url: str | None = None, laya_timeout: float = LAYA_TIMEOUT_DEFAULT,
             signals: str = "", target_relationship: str = "",
-            weather: str = "") -> dict:
+            weather: str = "", emoji: bool = True) -> dict:
     """按配置用 Jev 或普通模型判断，再起草候选并完成有效排序。"""
     state = build_state(messages, relationship, keep=context, reply_to=reply_to, signals=signals,
                         target_relationship=target_relationship, weather=weather)
@@ -148,7 +148,7 @@ def analyze(messages: list, relationship: str, model: str | None = None,
                                       reply_to=reply_to, style=style, thinking=thinking,
                                       guidance=guidance_text(answers) if answers else None,
                                       signals=signals, target_relationship=target_relationship,
-                                      weather=weather)
+                                      weather=weather, emoji=emoji)
     log_event("draft.candidates", candidate_count=len(candidates))
     if not candidates:
         raise JevError("起草结果没有可用候选回复")

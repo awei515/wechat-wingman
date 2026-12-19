@@ -757,6 +757,18 @@ class Overlay:
             "候选本来就照着你最近发的消息模仿；这里可以再补自己的口吻，或用自我蒸馏从白名单会话里"
             "提炼一张风格卡（只取你本人发出的文字，样本会发送给当前起草模型）。"
         ))
+        emoji_row = QHBoxLayout()
+        emoji_row.addWidget(_label("回复中使用 emoji", 13), 1)
+        self.emojiSwitch = SwitchButton()
+        self.emojiSwitch.setOnText("开")
+        self.emojiSwitch.setOffText("关")
+        self.emojiSwitch.setAccessibleName("回复中使用 emoji")
+        emoji_row.addWidget(self.emojiSwitch)
+        box.addLayout(emoji_row)
+        box.addWidget(self._hint(
+            "开启后，回复、开场和换话题候选会适量使用常见 emoji（不会每条都加）；"
+            "关闭后完全不使用 emoji。"
+        ))
         self.distillStyleButton = PushButton("自我蒸馏：从聊天记录提炼我的口吻")
         self.distillStyleButton.setAccessibleName("从白名单会话里提炼我的说话风格")
         self.distillStyleButton.clicked.connect(self._distill_style)
@@ -1782,6 +1794,7 @@ class Overlay:
 
     def _load_settings(self):
         self.styleEdit.setPlainText(settings.style())
+        self.emojiSwitch.setChecked(settings.emoji_enabled())
         self.contextBox.setValue(settings.context())
         self.targetSwitch.setChecked(settings.reply_target())
         mode = settings.judge_mode()
@@ -1885,6 +1898,7 @@ class Overlay:
                           vision_base_url_text=self.vision.baseEdit.text().strip(),
                           reply_target_on=self.targetSwitch.isChecked(),
                           style_text=self.styleEdit.toPlainText().strip(),
+                          emoji_on=self.emojiSwitch.isChecked(),
                           thinking_on=self.thinkingSwitch.isChecked(),
                           check_update_on=self.updateSwitch.isChecked(),
                           sherlock_auto_on=self.sherlockSwitch.isChecked(),
