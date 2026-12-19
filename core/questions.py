@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+try:
+    from .time_context import current_time_text
+except ImportError:
+    from time_context import current_time_text
+
+
 JUDGE_QUESTIONS: dict = {
     "literal_question": {
         "type": "noul",
@@ -302,6 +308,7 @@ def build_state(messages: list, relationship: str, keep: int = 10,
         "messages": cleaned,
         "latest_from": latest_from,
         "is_group": any("name" in m for m in cleaned),
+        "current_time": current_time_text(),
     }
     if reply_to:
         chat["reply_to"] = str(reply_to)

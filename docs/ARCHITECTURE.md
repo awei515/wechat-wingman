@@ -28,7 +28,7 @@ WeFlow CLI（只读）→ app/worker.py（数据子进程）→ main.py（控制
   - 长上下文分析通过 `full_history` 调用 WeFlow 完整历史，并用 `app.message_store.align_messages` 对齐去重。
 - **Sherlock 自动检索**：`Overlay._switch_to` 调用 `on_chat_opened(title)`；主进程检查白名单、自动检索开关和会话是否为群聊，从 `sessions` 取该联系人的 `username`（wxid），在后台线程中调用 `wechat_contacts.resolve_identity(username)`：只读打开 WeFlow 配置指向的加密联系人库 `contact.db`，用 `cryptography` 解密 WeFlow 配置里的 `contactKey`（PBKDF2-HMAC-SHA256 + AES-GCM），再 `SELECT nick_name, alias ... WHERE username=?`。只把**微信昵称**和**微信号**作为 Sherlock 查询词，`remark`/会话显示名不参与；每个词调用一次 `sherlock_lookup.lookup()`，按站点和 URL 合并去重并标注来源（`via`），部分失败写入 `warnings`，全部失败则显示错误。没有可用查询词时直接提示，不回退到显示名。结果通过线程安全队列回到 `tick`，写入 `config.json` 的 `sherlock_lookups` 并刷新 `Overlay`。同一会话同时只运行一次；已有带 `queries` 的结果不会重跑，旧版按显示名保存的结果会重查一次。界面通过 `QDesktopServices` 仅在用户单击链接时用系统浏览器打开 http/https 结果。该线程不操作微信、不移动鼠标。
 - **悬浮窗 `app/overlay.py`**：Qt 界面、会话列表、白名单、设置、回复卡片、关系雷达。它不依赖已删除的 capture/fill/ocr 模块；填入委托给 `app.wechat_input`。
-- **模型调用 `core/`**：提示词组装、Jev 判断、候选起草、排序、关系信号和关键信息提取、自我蒸馏。模型密钥优先读取环境变量。
+- **模型调用 `core/`**：提示词组装、Jev 判断、候选起草、排序、关系信号和关键信息提取、自我蒸馏。模型密钥优先读取环境变量。`core/time_context.py` 在每次调用时提供本机日期、星期、时间和 UTC 偏移；Jev 的 `chat.current_time` 与通用模型/起草系统提示词都会携带它，不落盘。
 
 ## 数据来源与失败处理
 

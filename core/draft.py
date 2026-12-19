@@ -14,11 +14,13 @@ try:  # 当模块导入 / 当脚本直接跑 都能用
     from .llm import chat
     from .diagnostics import log_event
     from .providers import DRAFT_PROVIDERS, LLM_ENV
+    from .time_context import with_current_time
 except ImportError:
     from jev_client import JevError, _api_key
     from llm import chat
     from diagnostics import log_event
     from providers import DRAFT_PROVIDERS, LLM_ENV
+    from time_context import with_current_time
 
 # 思考模式：V4.1 Flash 默认**开着**（effort=high，max_tokens 64K）——起草三句聊天回复用不上，慢还贵，
 # 默认一律关；设置里开了才让模型先想再写（draft_candidates 的 thinking 参数，各家的额外字段在表里）。
@@ -218,10 +220,11 @@ def draft_candidates(messages: list, relationship: str, provider: str = "deepsee
         user += "\n\n" + signals.strip()
     user += "\n\n输出恰好 3 条候选，JSON 数组，每条一句。"
     key = _api_key(LLM_ENV)  # 起草只有这一把 key，换来源不用重填
+    system = with_current_time(SYSTEM)
     # 1.2：DeepSeek 自己推荐的闲聊档位，0.8 出来的话太板正
     # max_tokens：三句话本来 400 够，但思考过程也算进 max_tokens，开了思考模式 400 会把答案截断
     call = lambda turns: chat(  # noqa: E731 —— 三个参数会变，其余每次都一样
-        spec.protocol, base_url or spec.base, key, model or spec.default, SYSTEM, turns,
+        spec.protocol, base_url or spec.base, key, model or spec.default, system, turns,
         temperature=1.2, max_tokens=4000 if thinking else 400, thinking=thinking,
         extra_body=spec.extra(thinking), headers=spec.headers, timeout=timeout)
 
@@ -279,8 +282,9 @@ def draft_openers(messages: list, relationship: str, provider: str = "deepseek",
     user += ("\n\n请写 3 条 me 现在可以主动发出的开场消息。不要提「根据记录/资料/朋友圈」；"
              "不要照抄我最近已经说过的话。输出恰好 3 条候选，JSON 数组，每条一句。")
     key = _api_key(LLM_ENV)
+    system = with_current_time(OPENERS_SYSTEM)
     call = lambda turns: chat(  # noqa: E731
-        spec.protocol, base_url or spec.base, key, model or spec.default, OPENERS_SYSTEM, turns,
+        spec.protocol, base_url or spec.base, key, model or spec.default, system, turns,
         temperature=1.0, max_tokens=4000 if thinking else 400, thinking=thinking,
         extra_body=spec.extra(thinking), headers=spec.headers, timeout=timeout)
     content = call([user])

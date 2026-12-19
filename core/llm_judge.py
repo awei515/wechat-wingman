@@ -10,10 +10,12 @@ try:
     from .jev_client import JevError
     from .llm import chat
     from .providers import DRAFT_PROVIDERS
+    from .time_context import with_current_time
 except ImportError:
     from jev_client import JevError
     from llm import chat
     from providers import DRAFT_PROVIDERS
+    from time_context import with_current_time
 
 
 SYSTEM = (
@@ -144,7 +146,8 @@ def select_best(state: dict, candidates: list[str], timeout: float = 20,
         raise JevError("通用判断模型未配置")
     keys = ("reply_a", "reply_b", "reply_c")[:len(candidates)]
     payload = json.dumps({"state": state, "candidates": dict(zip(keys, candidates))}, ensure_ascii=False)
-    content = chat(spec.protocol, base_url or spec.base, api_key, model, SELECT_SYSTEM, [payload],
+    content = chat(spec.protocol, base_url or spec.base, api_key, model,
+                   with_current_time(SELECT_SYSTEM), [payload],
                    temperature=0.0, max_tokens=80, thinking=False,
                    extra_body=spec.extra(False), headers=spec.headers, timeout=timeout,
                    what="通用排序")
@@ -164,7 +167,8 @@ def ask(state: dict, questions: dict, timeout: float = 20, provider: str = "deep
     if not model:
         raise JevError("通用判断模型未配置")
     payload = json.dumps({"state": state, "questions": questions}, ensure_ascii=False)
-    content = chat(spec.protocol, base_url or spec.base, api_key, model, SYSTEM, [payload],
+    content = chat(spec.protocol, base_url or spec.base, api_key, model,
+                   with_current_time(SYSTEM), [payload],
                    temperature=0.1, max_tokens=1800, thinking=False,
                    extra_body=spec.extra(False), headers=spec.headers, timeout=timeout,
                    what="通用判断")
