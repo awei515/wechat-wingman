@@ -6,8 +6,9 @@
 
 - 新增 `core/weather_context.py`：通过公开接口 `wttr.in` 获取当前天气、体感温度、湿度、风速与当天高低温/降水概率，按城市缓存约 30 分钟；获取失败缓存 5 分钟并安全退回为不带天气，不阻塞建议生成。
 - 天气文本在一次请求中与当前时间一起注入 Jev 通用判断、候选排序、回复起草、开场起草的系统提示词；Jev 状态增加 `chat.weather`。提示词明确要求没有天气信息时不得编造。
-- 设置页新增「生成建议时参考当前天气」开关与可选城市输入（留空按网络出口定位），配置写入 `weather_enabled` / `weather_city`；只发送城市名给 wttr.in，不发送聊天内容，不把天气写入配置或日志正文。
-- 新增 13 项天气格式化/缓存/城市编码/提示词注入测试与 4 项设置持久化测试；README、ARCHITECTURE、PRIVACY、TROUBLESHOOTING、REFERENCES、NOTICE 同步说明。
+- 设置页新增「生成建议时参考对方所在地天气」开关与可选的**备用城市**输入；城市优先从对方消息、对方朋友圈定位/文本和你填写的“关键信息”备注识别，识别不到时才使用备用城市，备用城市也留空则不查询，不再按本机网络出口自动定位。配置写入 `weather_enabled` / `weather_city`；只发送城市名给 wttr.in，不发送聊天内容，不把天气写入配置或日志正文。
+- 修复 WeFlow 历史消息在分析与开场请求中的格式错位：`full_history` 统一返回内部 `(who, sender, text)`，进入模型/起草前再转为 `(who, text, name)`；聊天正文不再落入 `name` 字段。
+- 天气相关测试共 26 项（含对方消息/朋友圈/关键信息/备用城市/历史格式集成），并更新只读模式测试；README、ARCHITECTURE、PRIVACY、TROUBLESHOOTING、REFERENCES、NOTICE 同步说明。
 
 ### 当前时间感知
 

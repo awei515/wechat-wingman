@@ -804,23 +804,25 @@ class Overlay:
             "检索会把该显示名发送给 Sherlock 访问的公开站点，结果可能有误报，请自行核对。"
         ))
         weather_row = QHBoxLayout()
-        weather_row.addWidget(_label("生成建议时参考当前天气", 13), 1)
+        weather_row.addWidget(_label("生成建议时参考对方所在地天气", 13), 1)
         self.weatherSwitch = SwitchButton()
         self.weatherSwitch.setOnText("开")
         self.weatherSwitch.setOffText("关")
-        self.weatherSwitch.setAccessibleName("生成建议时参考当前天气")
+        self.weatherSwitch.setAccessibleName("生成建议时参考对方所在地天气")
         weather_row.addWidget(self.weatherSwitch)
         box.addLayout(weather_row)
-        weather_city_label = _label("天气城市（可选）", 13)
+        weather_city_label = _label("备用天气城市（可选）", 13)
         box.addWidget(weather_city_label)
         self.weatherCityEdit = LineEdit()
-        self.weatherCityEdit.setPlaceholderText("留空按网络出口定位；例如：北京、上海")
-        self.weatherCityEdit.setAccessibleName("天气城市")
+        self.weatherCityEdit.setPlaceholderText("对方消息/朋友圈识别不到城市时使用；留空则不参考天气")
+        self.weatherCityEdit.setAccessibleName("备用天气城市")
         weather_city_label.setBuddy(self.weatherCityEdit)
         box.addWidget(self.weatherCityEdit)
         box.addWidget(self._hint(
-            "通过公开服务 wttr.in 获取当前天气、当天温度和降水概率；会发送城市名"
-            "（留空则由该服务按网络出口定位），不发送聊天内容。天气结果只在内存中缓存约 30 分钟。"
+            "优先从对方聊天和朋友圈中的城市线索识别所在地，识别不到时才使用这里填写的"
+            "备用城市（留空则不查询天气）；不再按本机网络出口猜测。通过公开服务 wttr.in"
+            " 获取当前天气、当天温度和降水概率，只发送识别出的城市名，不发送聊天内容。"
+            "天气结果只在内存中缓存约 30 分钟。"
         ))
         debug_row = QHBoxLayout()
         debug_row.addWidget(_label("调试视图", 13), 1)

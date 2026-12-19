@@ -265,9 +265,18 @@ class MainFullHistoryTests(unittest.TestCase):
         live = [("her", "a", None)]
         with patch.object(app_main.wechat_data, "fetch_all_chat", side_effect=RuntimeError("unavailable")):
             rows, count, is_group = app_main.full_history("Alice", live)
-        self.assertEqual(rows, live)
+        self.assertEqual(rows, [("her", None, "a")])
         self.assertEqual(count, 0)
         self.assertFalse(is_group)
+
+    def test_sender_and_model_history_convert_between_internal_and_model_formats(self):
+        live = [("her", "a", None), ("her", "b", "Alice")]
+        internal = app_main.sender_history(live)
+        self.assertEqual(internal, [("her", None, "a"), ("her", "Alice", "b")])
+        self.assertEqual(
+            app_main.model_history(internal),
+            [("her", "a", None), ("her", "b", "Alice")],
+        )
 
 
 if __name__ == "__main__":

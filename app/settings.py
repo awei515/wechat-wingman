@@ -208,12 +208,12 @@ def sherlock_auto() -> bool:
 
 
 def weather_enabled() -> bool:
-    """生成建议时是否查询并参考当前天气；默认开启。"""
+    """生成建议时是否参考对方所在地天气；默认开启。"""
     return bool(_read("weather_enabled", True))
 
 
 def weather_city() -> str:
-    """天气城市；空字符串表示按网络出口自动定位。"""
+    """备用天气城市；对方消息/朋友圈无法识别城市时使用；空字符串表示不查询。"""
     return str(_read("weather_city", "") or "").strip()
 
 

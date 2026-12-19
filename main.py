@@ -25,7 +25,7 @@ from core.relationship import format_for_model
 from core.keyinfo import extract_key_info, merge_key_info
 from core.diagnostics import configure_logging, log_event, log_step, redact_text, shutdown_logging
 from core.retry import retry_cancel_guard, retry_notify_guard
-from core.weather_context import current_weather_text
+from core.weather_context import current_weather_text, infer_weather_location
 
 HISTORY_LIMIT = 120
 chats = {}
@@ -209,12 +209,12 @@ def key_info_text(title):
 
 
 def full_history(title, live, timeout=20.0):
-    """把 WeFlow 的完整历史与本轮只读快照对齐后合并；失败时退回本轮消息。"""
+    """把 WeFlow 的完整历史与本轮只读快照对齐后合并；返回内部格式 (who, sender, text)。"""
     try:
         data = wechat_data.fetch_all_chat(title, timeout=timeout)
     except Exception:
         log_event("analysis.history_unavailable", level="warning", chat=title, exc_info=True)
-        return list(live), 0, False
+        return sender_history(live), 0, False
     talker = str(data.get("talker") or "")
     is_group = talker.endswith("@chatroom")
     base = []
@@ -225,7 +225,7 @@ def full_history(title, live, timeout=20.0):
         who = "me" if item.get("is_send") else "her"
         sender = (item.get("sender") or None) if (who == "her" and is_group) else None
         base.append((who, sender, text))
-    current = [(who, name, text) for who, text, name in list(live)]
+    current = sender_history(live)
     if not base:
         return current, 0, is_group
     pairs = align_messages(base, current)
@@ -244,11 +244,50 @@ def full_history(title, live, timeout=20.0):
     return result, len(base), is_group
 
 
-def weather_for_model():
-    """读取设置并获取当前天气；失败或无网络时返回空字符串。"""
+def sender_history(rows):
+    """把界面/模型格式 (who, text, name) 转成内部格式 (who, sender, text)。"""
+    result = []
+    for row in rows or []:
+        try:
+            who, text = row[0], row[1]
+            name = row[2] if len(row) > 2 else None
+        except (IndexError, TypeError):
+            continue
+        result.append((who, name, text))
+    return result
+
+
+def model_history(rows):
+    """把内部格式 (who, sender, text) 转成核心模型使用的 (who, text, name)。"""
+    result = []
+    for row in rows or []:
+        try:
+            who, sender, text = row[0], row[1], row[2]
+        except (IndexError, TypeError):
+            continue
+        result.append((who, text, sender))
+    return result
+
+
+def weather_for_model(messages=None, moments=(), is_group=False, notes=""):
+    """按对方消息/朋友圈城市获取天气；找不到时只用用户明确填写的备用城市。"""
     if not settings.weather_enabled():
         return ""
-    return current_weather_text(settings.weather_city())
+    city, source = infer_weather_location(
+        messages or [], moments or [], is_group=is_group, notes=notes)
+    if city:
+        weather = current_weather_text(city)
+        if weather:
+            return (f"对方所在地天气参考（根据{source}识别为{city}，可能有误，"
+                    f"仅在自然相关时使用）：{weather}")
+        return ""
+    fallback = settings.weather_city()
+    if fallback:
+        weather = current_weather_text(fallback)
+        if weather:
+            return (f"对方所在地天气参考（未从对方信息识别城市，使用你设置的备用城市："
+                    f"{fallback}，不保证与对方一致）：{weather}")
+    return ""
 
 
 def analyze_bg(msgs, title, revision, reply_to=None, message_id=None, manual=False):
@@ -258,21 +297,27 @@ def analyze_bg(msgs, title, revision, reply_to=None, message_id=None, manual=Fal
             retry_notify_guard(lambda text: retry_notices.put((title, revision, text))):
         try:
             judge = settings.general_judge_config()
-            analysis_msgs, flow_count, is_group = full_history(title, msgs)
-            record_key_info(title, analysis_msgs)
+            raw_msgs, flow_count, is_group = full_history(title, msgs)
+            record_key_info(title, raw_msgs)
             signals = ""
+            moments = []
             try:
                 if not is_group:
                     relation = wechat_data.relationship_data(
-                        title, limit=500, moments_limit=0, timeout=20.0)
+                        title, limit=500,
+                        moments_limit=3 if settings.weather_enabled() else 0,
+                        timeout=20.0)
                     signals = format_for_model(relation.get("metrics") or {})
+                    moments = relation.get("moments") or []
             except Exception:
                 log_event("analysis.signals_unavailable", level="warning", exc_info=True)
             memory = key_info_text(title)
             if memory:
                 signals = (signals + "\n\n" + memory).strip() if signals else memory
+            analysis_msgs = model_history(raw_msgs)
             context_n = max(settings.context(), len(analysis_msgs))
-            weather = weather_for_model()
+            notes = (settings.key_info_for(title, "wechat").get("notes") or "")
+            weather = weather_for_model(raw_msgs, moments, is_group=is_group, notes=notes)
             with log_step("analysis", message_count=len(analysis_msgs), weflow_messages=flow_count,
                           judge_mode=settings.judge_mode()):
                 result = analyze(analysis_msgs, settings.relationship_for(title), context=context_n,
@@ -310,9 +355,10 @@ def opener_bg(title, revision, messages):
     with log_event_guard(title, revision), \
             retry_cancel_guard(lambda: chat_of(title)["rev"] != revision):
         try:
-            analysis_msgs, flow_count, is_group = full_history(title, messages)
-            record_key_info(title, analysis_msgs)
+            raw_msgs, flow_count, is_group = full_history(title, messages)
+            record_key_info(title, raw_msgs)
             signals = ""
+            moments = []
             try:
                 if not is_group:
                     relation = wechat_data.relationship_data(
@@ -322,6 +368,7 @@ def opener_bg(title, revision, messages):
                         relation.get("moments") or [],
                         relation.get("moments_error") or "",
                     )
+                    moments = relation.get("moments") or []
             except Exception:
                 log_event("opener.signals_unavailable", level="warning", exc_info=True)
             memory = key_info_text(title)
@@ -329,7 +376,9 @@ def opener_bg(title, revision, messages):
                 signals = (signals + "\n\n" + memory).strip() if signals else memory
             relationship = settings.relationship_for(title)
             goal = settings.target_relationship_for(title)
-            weather = weather_for_model()
+            analysis_msgs = model_history(raw_msgs)
+            notes = (settings.key_info_for(title, "wechat").get("notes") or "")
+            weather = weather_for_model(raw_msgs, moments, is_group=is_group, notes=notes)
             candidates = draft_openers(
                 analysis_msgs, relationship,
                 provider=settings.draft_provider(),

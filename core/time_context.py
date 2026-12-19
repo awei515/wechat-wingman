@@ -40,8 +40,9 @@ def with_current_time(system: str, now: datetime | None = None, weather: str = "
         current_time_text(now),
         "对话中遇到“今天、昨天、明天、周几、周末”等相对时间，一律以此为基准推断；"
         "不要凭感觉假设日期。",
-        "涉及天气、气温、下雨、穿衣或是否适合出门时，以这里提供的当前天气信息为准；"
-        "这里没有天气信息就不要编造。",
+        "涉及天气、气温、下雨、穿衣或是否适合出门时，以这里提供的天气信息为准；"
+        "若天气标注为对方所在地或备用城市，不要把它说成你所在城市的天气，也不要在"
+        "不相关时硬提；这里没有天气信息就不要编造。",
     ]
     if weather and str(weather).strip():
         lines.insert(1, str(weather).strip())

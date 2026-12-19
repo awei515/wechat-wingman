@@ -10,6 +10,7 @@ from core.time_context import with_current_time
 from core.weather_context import (
     condition_text,
     current_weather_text,
+    infer_weather_location,
     reset_cache,
     weather_from_payload,
 )
@@ -81,7 +82,7 @@ class WeatherContextTests(unittest.TestCase):
         self.assertIn("当天 -7°C~0°C", text)
         self.assertIn("降水概率最高 30%", text)
 
-    def test_auto_location_uses_area_name(self):
+    def test_payload_uses_area_name_when_city_missing(self):
         text = weather_from_payload(PAYLOAD)
         self.assertIn("当前天气（wttr.in，Beijing）：晴", text)
 
@@ -96,10 +97,69 @@ class WeatherContextTests(unittest.TestCase):
             "https://wttr.in/%E5%8C%97%E4%BA%AC?format=j1&lang=zh",
         )
 
-    def test_auto_fetch_uses_root_path(self):
+    def test_empty_city_does_not_query_auto_location(self):
         opener = Opener()
-        current_weather_text("", opener=opener)
-        self.assertEqual(opener.calls[0][0].full_url, "https://wttr.in/?format=j1&lang=zh")
+        self.assertEqual(current_weather_text("", opener=opener), "")
+        self.assertEqual(opener.calls, [])
+
+    def test_infer_city_from_other_party_message(self):
+        messages = [
+            ("her", None, "马上到成都东"),
+            ("me", None, "我在上海等你"),
+            ("her", None, "电竞的人来成都都吃"),
+        ]
+        self.assertEqual(infer_weather_location(messages), ("成都", "对方消息"))
+        self.assertEqual(
+            infer_weather_location([("her", None, "我不是 但我在杭州挺久了")]),
+            ("杭州", "对方消息"),
+        )
+
+    def test_city_in_message_requires_location_cue(self):
+        self.assertEqual(infer_weather_location([("her", None, "我喜欢北京烤鸭")]), ("", ""))
+        self.assertEqual(
+            infer_weather_location([("her", None, "我在北京烤鸭店")]),
+            ("北京", "对方消息"),
+        )
+
+    def test_inference_ignores_user_messages_and_groups(self):
+        self.assertEqual(infer_weather_location([("me", None, "我在上海")]), ("", ""))
+        self.assertEqual(
+            infer_weather_location([("her", None, "我在成都")], is_group=True),
+            ("", ""),
+        )
+
+    def test_inference_falls_back_to_moments_location_then_text(self):
+        self.assertEqual(
+            infer_weather_location(
+                [("her", None, "今天好累")],
+                [{"text": "周末愉快", "location": "杭州市西湖区"}],
+            ),
+            ("杭州", "对方朋友圈定位"),
+        )
+        self.assertEqual(
+            infer_weather_location(
+                [],
+                [{"text": "出差到苏州", "location": ""}],
+            ),
+            ("苏州", "对方朋友圈"),
+        )
+
+    def test_inference_uses_key_info_notes_last(self):
+        self.assertEqual(
+            infer_weather_location(
+                [("her", None, "今天好累")],
+                [{"text": "周末愉快", "location": ""}],
+                notes="对方在成都工作，平时喜欢火锅",
+            ),
+            ("成都", "你记录的对方关键信息"),
+        )
+        self.assertEqual(
+            infer_weather_location(
+                [("her", None, "马上到杭州")],
+                notes="对方在成都工作",
+            ),
+            ("杭州", "对方消息"),
+        )
 
     def test_success_is_cached(self):
         opener = Opener()
