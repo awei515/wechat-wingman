@@ -67,6 +67,23 @@ class SherlockParserTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "network is unreachable"):
                 sherlock_lookup.lookup("alice")
 
+    def test_lookup_limits_to_mainstream_platforms(self):
+        completed = subprocess.CompletedProcess([], 0, stdout="[*] Search completed\n", stderr="")
+        with patch.object(sherlock_lookup, "_command_prefix", return_value=["sherlock"]), \
+                patch.object(sherlock_lookup.subprocess, "run", return_value=completed) as run:
+            sherlock_lookup.lookup("alice")
+        command = run.call_args.args[0]
+        passed_sites = [
+            command[index + 1]
+            for index, value in enumerate(command)
+            if value == "--site"
+        ]
+        self.assertEqual(passed_sites, list(sherlock_lookup.MAINSTREAM_SITES))
+        self.assertIn("GitHub", passed_sites)
+        self.assertIn("Twitter", passed_sites)
+        self.assertNotIn("Facebook", passed_sites)
+        self.assertEqual(len(passed_sites), len(set(passed_sites)))
+
     def test_lookup_rejects_blank_name_and_timeout(self):
         with self.assertRaises(ValueError):
             sherlock_lookup.lookup("  ")

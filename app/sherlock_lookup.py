@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""按用户名调用 Sherlock，只做公开站点检索。
+"""按用户名调用 Sherlock，只检索主流公开平台。
 
 只由用户打开会话时触发；外层负责每个会话只检索一次。这里不读写配置文件，
 不打开浏览器，只运行 Sherlock 并把找到的公开主页解析回来。
@@ -15,6 +15,21 @@ import sys
 
 _FOUND = re.compile(r"^\[\+\]\s*([^:]+?):\s*(https?://\S+)\s*$")
 _ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)?)")
+
+# 只查常见主流平台，避免默认的数百个站点拖慢检索并产生大量噪音。
+MAINSTREAM_SITES = (
+    "GitHub",
+    "Twitter",
+    "Instagram",
+    "YouTube",
+    "Reddit",
+    "TikTok",
+    "LinkedIn",
+    "Telegram",
+    "Pinterest",
+    "threads",
+    "Bluesky",
+)
 
 
 class SherlockUnavailable(RuntimeError):
@@ -62,8 +77,10 @@ def lookup(username: str, *, site_timeout: float = 5.0, overall_timeout: float =
     command = _command_prefix() + [
         "--print-found", "--no-color",
         "--timeout", str(max(1, int(site_timeout))),
-        username,
     ]
+    for site in MAINSTREAM_SITES:
+        command.extend(["--site", site])
+    command.append(username)
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     try:
         completed = subprocess.run(

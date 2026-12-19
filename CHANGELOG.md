@@ -2,6 +2,11 @@
 
 ## 未发布（2026-12-18）
 
+### Sherlock 只查主流平台
+
+- 自动 Sherlock 公开账号检索不再使用默认全量站点列表，而是通过多个 `--site` 参数限定为 11 个主流平台：GitHub、Twitter、Instagram、YouTube、Reddit、TikTok、LinkedIn、Telegram、Pinterest、threads、Bluesky；减少等待时间与误报噪音。
+- 同步更新设置页提示、Sherlock 结果提示、README、ARCHITECTURE、PRIVACY、TROUBLESHOOTING、REFERENCES 与 NOTICE；新增命令构造测试。
+
 ### 天气感知
 
 - 新增 `core/weather_context.py`：通过公开接口 `wttr.in` 获取当前天气、体感温度、湿度、风速与当天高低温/降水概率，按城市缓存约 30 分钟；获取失败缓存 5 分钟并安全退回为不带天气，不阻塞建议生成。

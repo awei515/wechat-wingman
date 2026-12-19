@@ -800,8 +800,10 @@ class Overlay:
         sherlock_row.addWidget(self.sherlockSwitch)
         box.addLayout(sherlock_row)
         box.addWidget(self._hint(
-            "每个白名单会话只按显示名检索一次，已检索过的不会重复；群聊会跳过。"
-            "检索会把该显示名发送给 Sherlock 访问的公开站点，结果可能有误报，请自行核对。"
+            "每个白名单会话只用微信昵称/微信号各检索一次，已检索过的不会重复；群聊会跳过。"
+            "只查 11 个主流平台（GitHub、Twitter/X、Instagram、YouTube、Reddit、TikTok、"
+            "LinkedIn、Telegram、Pinterest、Threads、Bluesky）；昵称和微信号会发送给这些平台，"
+            "结果可能有误报，请自行核对。"
         ))
         weather_row = QHBoxLayout()
         weather_row.addWidget(_label("生成建议时参考对方所在地天气", 13), 1)
@@ -2520,7 +2522,7 @@ class Overlay:
                 text += f'<br><span style="color:{_MUTED}">检索于 {when} · 已检索过的会话不会自动重复</span>'
         self.sherlockNote.setText(text)
         self.sherlockNote.setToolTip(
-            "Sherlock 只用微信昵称和微信号查询公开站点（不用备注）；昵称或微信号也可能被他人使用，结果可能误报。"
+            "Sherlock 只用微信昵称和微信号查询主流平台（不用备注）；昵称或微信号也可能被他人使用，结果可能误报。"
         )
         self.sherlockNote.show()
 

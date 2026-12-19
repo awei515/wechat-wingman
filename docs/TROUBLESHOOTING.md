@@ -43,7 +43,7 @@ WeChat Wingman 现在完全依赖 WeFlow CLI 读取数据：
 1. 首次打开白名单私聊时，应用会通过 WeFlow 联系人库查询微信昵称和微信号；如果提示未找到配置、联系人库或密钥无法解密，请运行 `weflow-cli dbkey --scan --save` 后重试（具体以 WeFlow 文档为准）。
 2. 如果提示没有可用的微信昵称或微信号，说明联系人库中这两个字段为空；应用不会退回使用会话显示名或备注查询。
 3. 同一会话已有检索记录时不会自动重复；旧版按显示名保存的记录会重新检索一次。可在设置页关闭自动 Sherlock。
-4. 结果来自公开站点，可能误报；单击结果链接才会在系统浏览器打开。
+4. 检索范围固定为 11 个主流平台（GitHub、Twitter、Instagram、YouTube、Reddit、TikTok、LinkedIn、Telegram、Pinterest、threads、Bluesky），不包含 Facebook、微博、抖音、B站、小红书；结果可能误报，单击结果链接才会在系统浏览器打开。
 
 ## 界面打不开 / 闪退
 
