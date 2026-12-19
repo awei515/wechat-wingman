@@ -578,7 +578,7 @@ class Overlay:
         self.sherlockNote.setOpenExternalLinks(False)
         self.sherlockNote.setTextInteractionFlags(Qt.TextBrowserInteraction)
         self.sherlockNote.linkActivated.connect(self._open_sherlock_link)
-        self.sherlockNote.setAccessibleName("Sherlock 公开账号检索结果")
+        self.sherlockNote.setAccessibleName("公开账号检索结果")
         self.sherlockNote.hide()
         body.addWidget(self.sherlockNote)
         self.sherlockActions = QWidget()
@@ -586,8 +586,8 @@ class Overlay:
         sherlock_action_row.setContentsMargins(0, 0, 0, 0)
         sherlock_action_row.addStretch(1)
         self.sherlockRetryButton = PushButton("重新检索")
-        self.sherlockRetryButton.setAccessibleName("重新检索 Sherlock 公开账号")
-        self.sherlockRetryButton.setToolTip("用微信昵称和微信号重新检索主流平台，并覆盖当前结果")
+        self.sherlockRetryButton.setAccessibleName("重新检索公开账号")
+        self.sherlockRetryButton.setToolTip("用微信昵称和微信号重新检索主流及国内平台，并覆盖当前结果")
         self.sherlockRetryButton.clicked.connect(self._retry_sherlock)
         sherlock_action_row.addWidget(self.sherlockRetryButton)
         self.sherlockActions.hide()
@@ -804,7 +804,7 @@ class Overlay:
             "只向 GitHub 查最新版本号，不发送任何数据。国内访问 GitHub 慢的话关掉也行。"
         ))
         sherlock_row = QHBoxLayout()
-        sherlock_row.addWidget(_label("打开会话时自动检索公开账号（Sherlock）", 13), 1)
+        sherlock_row.addWidget(_label("打开会话时自动检索公开账号（Sherlock + 微博/B站）", 13), 1)
         self.sherlockSwitch = SwitchButton()
         self.sherlockSwitch.setOnText("开")
         self.sherlockSwitch.setOffText("关")
@@ -813,8 +813,8 @@ class Overlay:
         box.addLayout(sherlock_row)
         box.addWidget(self._hint(
             "每个白名单会话只自动检索一次（可点会话里的「重新检索」再次执行）；群聊会跳过。"
-            "只查 11 个主流平台（GitHub、Twitter/X、Instagram、YouTube、Reddit、TikTok、"
-            "LinkedIn、Telegram、Pinterest、Threads、Bluesky）；昵称和微信号会发送给这些平台，"
+            "Sherlock 只查 11 个主流平台（GitHub、Twitter/X、Instagram、YouTube、Reddit、TikTok、"
+            "LinkedIn、Telegram、Pinterest、Threads、Bluesky），另查国内微博和哔哩哔哩；昵称和微信号会发送给这些平台，"
             "结果可能有误报，请自行核对。"
         ))
         weather_row = QHBoxLayout()
@@ -2517,10 +2517,10 @@ class Overlay:
         username = str(state.get("username") or title)
         safe_user = html.escape(username, quote=True)
         if status == "searching":
-            text = "正在识别微信昵称/微信号并用 Sherlock 检索主流平台公开账号…"
+            text = "正在识别微信昵称/微信号并用 Sherlock 与国内平台检索公开账号…"
         elif status == "error":
             error = html.escape(str(state.get("error") or "未知错误")[:300], quote=True)
-            prefix = f"Sherlock 按 {query_text} 检索失败" if query_text else f"Sherlock 按「{safe_user}」检索失败"
+            prefix = f"公开账号检索按 {query_text} 失败" if query_text else f"公开账号检索按「{safe_user}」失败"
             text = f"{prefix}：{error}（本会话不会自动重试，可点「重新检索」）"
         else:
             results = state.get("results") or []
@@ -2538,10 +2538,10 @@ class Overlay:
                     via_text = f"（{via}）" if via else ""
                     lines.append(f'• {site}{via_text}：<a href="{url}">{url}</a>')
                 more = f"<br>… 另有 {len(results) - 8} 个结果，已在配置中保存。" if len(results) > 8 else ""
-                text = (f"Sherlock {basis}找到 {len(results)} 个公开账号线索"
+                text = (f"公开账号检索 {basis}找到 {len(results)} 个账号线索"
                         f"（可能误报，请点开核对）：<br>" + "<br>".join(lines) + more)
             else:
-                text = f"Sherlock {basis}检索完成：未发现公开账号线索。"
+                text = f"公开账号检索 {basis}完成：未发现公开账号线索。"
             warnings = [str(item) for item in (state.get("warnings") or []) if item]
             if warnings:
                 warning = html.escape("；".join(warnings)[:300], quote=True)
@@ -2550,7 +2550,7 @@ class Overlay:
                 text += f'<br><span style="color:{_MUTED}">检索于 {when} · 已检索过的会话不会自动重复，可点「重新检索」</span>'
         self.sherlockNote.setText(text)
         self.sherlockNote.setToolTip(
-            "Sherlock 只用微信昵称和微信号查询主流平台（不用备注）；昵称或微信号也可能被他人使用，结果可能误报。"
+            "只用微信昵称和微信号查询主流平台与微博、哔哩哔哩（不用备注）；昵称或微信号也可能被他人使用，结果可能误报。"
         )
         self.sherlockNote.show()
         self.sherlockRetryButton.setEnabled(status != "searching")

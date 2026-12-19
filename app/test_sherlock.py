@@ -282,7 +282,8 @@ class SherlockMainRecordTests(unittest.TestCase):
                 {"site": "Reddit", "url": "https://reddit.com/user/alice_gg"},
             ],
         }
-        with patch.object(app_main.sherlock_lookup, "lookup", side_effect=lambda value: responses[value]):
+        with patch.object(app_main.sherlock_lookup, "lookup", side_effect=lambda value: responses[value]), \
+                patch.object(app_main.cn_lookup, "lookup", return_value=([], [])):
             record = app_main._sherlock_record(identity)
         self.assertEqual(record["status"], "done")
         self.assertEqual(record["queries"], identity["queries"])
@@ -300,19 +301,58 @@ class SherlockMainRecordTests(unittest.TestCase):
             ],
         }
         with patch.object(app_main.sherlock_lookup, "lookup",
-                          side_effect=[RuntimeError("timeout"), [{"site": "GitHub", "url": "https://github.com/a"}]]):
+                          side_effect=[RuntimeError("timeout"), [{"site": "GitHub", "url": "https://github.com/a"}]]), \
+                patch.object(app_main.cn_lookup, "lookup", return_value=([], [])):
             record = app_main._sherlock_record(identity)
         self.assertEqual(record["results"][0]["via"], "微信号")
         self.assertIn("微信昵称检索失败", record["warnings"][0])
-        with patch.object(app_main.sherlock_lookup, "lookup", side_effect=[RuntimeError("a"), RuntimeError("b")]):
+        with patch.object(app_main.sherlock_lookup, "lookup",
+                          side_effect=[RuntimeError("a"), RuntimeError("b")]), \
+                patch.object(app_main.cn_lookup, "lookup",
+                             side_effect=[RuntimeError("c"), RuntimeError("d")]):
             with self.assertRaisesRegex(RuntimeError, "微信号检索失败"):
                 app_main._sherlock_record(identity)
 
+    def test_domestic_results_are_merged_and_partial_failure_is_kept(self):
+        identity = {
+            "username": "wxid_alice", "nick_name": "alice", "alias": "",
+            "queries": [{"label": "微信昵称", "value": "alice"}],
+        }
+        domestic = [
+            {"site": "微博", "url": "https://weibo.com/u/123"},
+            {"site": "哔哩哔哩", "url": "https://space.bilibili.com/42"},
+        ]
+        with patch.object(app_main.sherlock_lookup, "lookup", return_value=[
+            {"site": "GitHub", "url": "https://github.com/alice"},
+        ]), patch.object(app_main.cn_lookup, "lookup",
+                         return_value=(domestic, ["微博检索失败：网络连接失败"])):
+            record = app_main._sherlock_record(identity)
+        self.assertEqual([item["site"] for item in record["results"]],
+                         ["GitHub", "微博", "哔哩哔哩"])
+        self.assertEqual(record["results"][1]["via"], "微信昵称")
+        self.assertEqual(record["results"][1]["query"], "alice")
+        self.assertIn("国内平台", record["warnings"][0])
+
+    def test_domestic_failure_keeps_sherlock_results(self):
+        identity = {
+            "username": "wxid_alice", "nick_name": "alice", "alias": "",
+            "queries": [{"label": "微信昵称", "value": "alice"}],
+        }
+        with patch.object(app_main.sherlock_lookup, "lookup", return_value=[
+            {"site": "GitHub", "url": "https://github.com/alice"},
+        ]), patch.object(app_main.cn_lookup, "lookup", side_effect=RuntimeError("国内站不可用")):
+            record = app_main._sherlock_record(identity)
+        self.assertEqual(record["status"], "done")
+        self.assertEqual(record["results"][0]["site"], "GitHub")
+        self.assertIn("国内平台检索失败", record["warnings"][0])
+
     def test_empty_identity_does_not_fall_back_to_remark_or_display_name(self):
-        with patch.object(app_main.sherlock_lookup, "lookup") as lookup:
+        with patch.object(app_main.sherlock_lookup, "lookup") as lookup, \
+                patch.object(app_main.cn_lookup, "lookup") as cn_lookup_mock:
             with self.assertRaisesRegex(RuntimeError, "没有可用的微信昵称或微信号"):
                 app_main._sherlock_record({"username": "wxid_alice", "nick_name": "", "alias": "", "queries": []})
         lookup.assert_not_called()
+        cn_lookup_mock.assert_not_called()
 
 
 class SherlockOverlayTests(unittest.TestCase):

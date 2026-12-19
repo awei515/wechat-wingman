@@ -15,7 +15,7 @@ import traceback
 from collections import deque
 
 from app import settings, update, wechat_contacts, wechat_data, wechat_input, worker
-from app import sherlock_lookup
+from app import cn_lookup, sherlock_lookup
 from app.message_store import align_messages
 from app.overlay import Overlay
 from app.version import VERSION
@@ -791,24 +791,17 @@ def drain_reader():
 
 
 def _sherlock_record(identity):
-    """按微信昵称、微信号分别检索，合并去重；失败项保留在 warnings。"""
+    """按微信昵称、微信号检索 Sherlock 与国内公开平台，合并去重。"""
     queries = list(identity.get("queries") or [])
     if not queries:
         raise RuntimeError("该联系人没有可用的微信昵称或微信号，未检索。")
     found = []
     seen = set()
     failures = []
-    for query in queries:
-        label = str(query.get("label") or "微信昵称")
-        value = str(query.get("value") or "").strip()
-        if not value:
-            continue
-        try:
-            items = sherlock_lookup.lookup(value)
-        except Exception as exc:
-            message = redact_text(str(exc) or exc.__class__.__name__)[:200]
-            failures.append(f"{label}检索失败：{message}")
-            continue
+    attempted = 0
+    failed_queries = 0
+
+    def merge(items, label, value):
         for item in items or []:
             if not isinstance(item, dict):
                 continue
@@ -819,7 +812,35 @@ def _sherlock_record(identity):
                 continue
             seen.add(key)
             found.append({"site": site, "url": url, "via": label, "query": value})
-    if failures and len(failures) == len(queries):
+
+    for query in queries:
+        label = str(query.get("label") or "微信昵称")
+        value = str(query.get("value") or "").strip()
+        if not value:
+            continue
+        attempted += 1
+        query_ok = False
+        try:
+            items = sherlock_lookup.lookup(value)
+        except Exception as exc:
+            message = redact_text(str(exc) or exc.__class__.__name__)[:200]
+            failures.append(f"{label}检索失败：{message}")
+        else:
+            query_ok = True
+            merge(items, label, value)
+        try:
+            items, cn_warnings = cn_lookup.lookup(value)
+        except Exception as exc:
+            message = redact_text(str(exc) or exc.__class__.__name__)[:200]
+            failures.append(f"{label}国内平台检索失败：{message}")
+        else:
+            query_ok = True
+            merge(items, label, value)
+            for warning in cn_warnings or []:
+                failures.append(f"{label}国内平台：{redact_text(str(warning))[:200]}")
+        if not query_ok:
+            failed_queries += 1
+    if attempted and failed_queries == attempted:
         raise RuntimeError("；".join(failures))
     record = {
         "status": "done",

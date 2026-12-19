@@ -38,7 +38,8 @@ https://github.com/jev-chat/jev-chat-windows
 - Relationship Candlestick Lab：https://github.com/ZhenyuanPAN822/relationship-candlestick-lab （关系趋势可视化的可选方法参考）
 - WeChat-ClaudeCode-MCP：https://github.com/SsssssSynqa/WeChat-ClaudeCode-MCP （早期只读接口调研，未直接集成代码）
 - wxauto：https://github.com/cluic/wxauto （早期 Windows 自动化方案调研；因需要窗口/输入自动化而未采用）
-- Sherlock：https://github.com/sherlock-project/sherlock （MIT；通过 pip 安装的公开账号检索依赖；仅在用户首次打开白名单私聊时，按 WeFlow 联系人库中的微信昵称和微信号检索，范围限定为 GitHub、Twitter、Instagram、YouTube、Reddit、TikTok、LinkedIn、Telegram、Pinterest、threads、Bluesky 这 11 个主流平台，结果可能误报）
+- Sherlock：https://github.com/sherlock-project/sherlock （MIT；通过 pip 安装的公开账号检索依赖；仅在用户首次打开白名单私聊时，按 WeFlow 联系人库中的微信昵称和微信号检索，范围限定为 GitHub、Twitter、Instagram、YouTube、Reddit、TikTok、LinkedIn、Telegram、Pinterest、threads、Bluesky 这 11 个主流平台；国内微博、哔哩哔哩由 `app/cn_lookup.py` 通过公开接口另行查询，结果可能误报）
+- 微博、哔哩哔哩公开接口：https://weibo.com/ 、 https://www.bilibili.com/ （仅在自动公开账号检索开启或用户点「重新检索」时，用微信昵称/微信号查询公开资料与用户搜索；不登录账号，匿名访客/基础 cookie 不保存）
 - wttr.in：https://wttr.in/ （对方所在地天气与当天预报的公开数据服务；仅在用户开启天气感知时发送城市名，来源为对方消息/朋友圈/关键信息识别到的城市或用户填写的备用城市，不发送聊天内容）
 
 完整清单与用途见仓库根目录的 `REFERENCES.md`。
