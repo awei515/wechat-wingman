@@ -232,7 +232,7 @@ class Overlay:
     def __init__(self, on_target_change=None, result_of=None, on_toggle_debug=None, app_key_of=None,
                  on_processing_change=None, on_logging_change=None, known_chats_of=None,
                  on_delete_local=None, on_generate=None, on_start_chat=None, on_clear_all=None,
-                 on_chat_opened=None, on_fill=None):
+                 on_chat_opened=None, on_fill=None, on_sherlock_retry=None):
         """result_of(会话名) → 那个会话上次的结果或 None；切着看别的会话时用它把旧结果放回来。
         on_target_change(会话名, 人名) → 用户在群里挑了回复对象。
         on_toggle_debug(开不开) → 开关调试视图那个独立窗口。
@@ -253,6 +253,7 @@ class Overlay:
         self.on_start_chat = on_start_chat
         self.on_chat_opened = on_chat_opened
         self.on_fill = on_fill
+        self.on_sherlock_retry = on_sherlock_retry
         self._sherlock = {}
         self._resize_ready = False
         self._resize_timer = QTimer(self.win if hasattr(self, "win") else self.app)
@@ -580,6 +581,17 @@ class Overlay:
         self.sherlockNote.setAccessibleName("Sherlock 公开账号检索结果")
         self.sherlockNote.hide()
         body.addWidget(self.sherlockNote)
+        self.sherlockActions = QWidget()
+        sherlock_action_row = QHBoxLayout(self.sherlockActions)
+        sherlock_action_row.setContentsMargins(0, 0, 0, 0)
+        sherlock_action_row.addStretch(1)
+        self.sherlockRetryButton = PushButton("重新检索")
+        self.sherlockRetryButton.setAccessibleName("重新检索 Sherlock 公开账号")
+        self.sherlockRetryButton.setToolTip("用微信昵称和微信号重新检索主流平台，并覆盖当前结果")
+        self.sherlockRetryButton.clicked.connect(self._retry_sherlock)
+        sherlock_action_row.addWidget(self.sherlockRetryButton)
+        self.sherlockActions.hide()
+        body.addWidget(self.sherlockActions)
         self.targetRow = QWidget()  # 只有开了「群聊指定回复对象」且这个会话是群聊才露出来
         target_row = QHBoxLayout(self.targetRow)
         target_row.setContentsMargins(0, 0, 0, 0)
@@ -800,7 +812,7 @@ class Overlay:
         sherlock_row.addWidget(self.sherlockSwitch)
         box.addLayout(sherlock_row)
         box.addWidget(self._hint(
-            "每个白名单会话只用微信昵称/微信号各检索一次，已检索过的不会重复；群聊会跳过。"
+            "每个白名单会话只自动检索一次（可点会话里的「重新检索」再次执行）；群聊会跳过。"
             "只查 11 个主流平台（GitHub、Twitter/X、Instagram、YouTube、Reddit、TikTok、"
             "LinkedIn、Telegram、Pinterest、Threads、Bluesky）；昵称和微信号会发送给这些平台，"
             "结果可能有误报，请自行核对。"
@@ -2450,6 +2462,21 @@ class Overlay:
                 self._sherlock[title] = state
         self._render_sherlock()
 
+    def _retry_sherlock(self):
+        """用户手动重新检索当前会话；不受“每个会话只自动检索一次”限制。"""
+        title = self._shown
+        if not title or not self.on_sherlock_retry:
+            return
+        try:
+            state = self.on_sherlock_retry(title)
+        except Exception:
+            log_event("sherlock.retry_failed", level="warning", exc_info=True)
+            state = {"status": "error", "username": title, "error": "重新检索启动失败"}
+        if state is None:
+            state = {"status": "error", "username": title, "error": "该会话当前无法重新检索"}
+        self._sherlock[title] = state
+        self._render_sherlock()
+
     def ensure_sherlock(self):
         """会话列表/群聊信息到位后补一次触发；已经查过的不会重复。"""
         if self._shown:
@@ -2474,6 +2501,7 @@ class Overlay:
         state = self._sherlock.get(title)
         if not title or not state:
             self.sherlockNote.hide()
+            self.sherlockActions.hide()
             return
         status = state.get("status")
         queries = [
@@ -2489,11 +2517,11 @@ class Overlay:
         username = str(state.get("username") or title)
         safe_user = html.escape(username, quote=True)
         if status == "searching":
-            text = "正在识别微信昵称/微信号并用 Sherlock 自动检索公开账号…（本会话只检索一次）"
+            text = "正在识别微信昵称/微信号并用 Sherlock 检索主流平台公开账号…"
         elif status == "error":
             error = html.escape(str(state.get("error") or "未知错误")[:300], quote=True)
             prefix = f"Sherlock 按 {query_text} 检索失败" if query_text else f"Sherlock 按「{safe_user}」检索失败"
-            text = f"{prefix}：{error}（本会话不会自动重试）"
+            text = f"{prefix}：{error}（本会话不会自动重试，可点「重新检索」）"
         else:
             results = state.get("results") or []
             when = html.escape(str(state.get("at") or ""), quote=True)
@@ -2519,12 +2547,18 @@ class Overlay:
                 warning = html.escape("；".join(warnings)[:300], quote=True)
                 text += f'<br><span style="color:{_MUTED}">部分检索未完成：{warning}</span>'
             if when:
-                text += f'<br><span style="color:{_MUTED}">检索于 {when} · 已检索过的会话不会自动重复</span>'
+                text += f'<br><span style="color:{_MUTED}">检索于 {when} · 已检索过的会话不会自动重复，可点「重新检索」</span>'
         self.sherlockNote.setText(text)
         self.sherlockNote.setToolTip(
             "Sherlock 只用微信昵称和微信号查询主流平台（不用备注）；昵称或微信号也可能被他人使用，结果可能误报。"
         )
         self.sherlockNote.show()
+        self.sherlockRetryButton.setEnabled(status != "searching")
+        self.sherlockRetryButton.setText("检索中…" if status == "searching" else "重新检索")
+        if self.on_sherlock_retry:
+            self.sherlockActions.show()
+        else:
+            self.sherlockActions.hide()
 
     def _refresh_memory_reminder(self):
         app_key = self.app_key_of()

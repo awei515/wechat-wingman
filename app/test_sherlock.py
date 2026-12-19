@@ -31,6 +31,15 @@ class _Label:
         self.tooltip = text
 
 
+class _Button(_Label):
+    def __init__(self):
+        super().__init__()
+        self.enabled = True
+
+    def setEnabled(self, enabled):
+        self.enabled = enabled
+
+
 class SherlockParserTests(unittest.TestCase):
     def test_parse_found_ignores_noise_and_deduplicates(self):
         stdout = (
@@ -203,6 +212,42 @@ class SherlockMainTests(unittest.TestCase):
         self.assertEqual(self.started, [])
         self.assertFalse(app_main._sessions_loaded)
 
+    def test_manual_retry_ignores_saved_result_and_auto_search_switch(self):
+        saved = {
+            "status": "done", "username": "wxid_alice",
+            "queries": [{"label": "微信昵称", "value": "alice"}],
+            "results": [{"site": "GitHub", "url": "https://github.com/alice"}],
+        }
+        with patch.object(app_main.settings, "sherlock_lookup_for", return_value=saved), \
+                patch.object(app_main.settings, "sherlock_auto", return_value=False), \
+                patch.object(app_main, "log_event") as log, \
+                patch.object(app_main.threading, "Thread", self._thread_class()):
+            state = app_main.retry_sherlock("Alice")
+        self.assertEqual(state, {"status": "searching", "username": "wxid_alice"})
+        self.assertEqual(len(self.started), 1)
+        self.assertEqual(self.started[0].kwargs.get("args"), ("Alice", "wxid_alice"))
+        log.assert_called_once_with("sherlock.retry", chat="Alice")
+
+    def test_manual_retry_refuses_group_whitelist_and_missing_metadata(self):
+        with patch.object(app_main.threading, "Thread", self._thread_class()):
+            group = app_main.retry_sherlock("Group")
+            self.assertIn("群聊", group["error"])
+            with patch.object(app_main.settings, "auto_reply_enabled", return_value=False):
+                outsider = app_main.retry_sherlock("Alice")
+                self.assertIn("不在分析白名单", outsider["error"])
+            app_main._sessions_loaded = False
+            waiting = app_main.retry_sherlock("Alice")
+            self.assertIn("会话列表尚未读取完成", waiting["error"])
+        self.assertEqual(self.started, [])
+
+    def test_manual_retry_deduplicates_while_running(self):
+        with patch.object(app_main, "log_event"), \
+                patch.object(app_main.threading, "Thread", self._thread_class()):
+            first = app_main.retry_sherlock("Alice")
+            second = app_main.retry_sherlock("Alice")
+        self.assertEqual(first, second)
+        self.assertEqual(len(self.started), 1)
+
     def test_completed_result_is_persisted_and_pushed_to_overlay(self):
         calls = []
 
@@ -274,7 +319,9 @@ class SherlockOverlayTests(unittest.TestCase):
     def _overlay(self):
         fake = SimpleNamespace(
             _shown="Alice", _sherlock={}, sherlockNote=_Label(),
+            sherlockActions=_Label(), sherlockRetryButton=_Button(),
             on_chat_opened=lambda title: {"status": "searching", "username": title},
+            on_sherlock_retry=lambda title: {"status": "searching", "username": "wxid_alice"},
         )
         fake._render_sherlock = lambda: Overlay._render_sherlock(fake)
         return fake
@@ -324,6 +371,52 @@ class SherlockOverlayTests(unittest.TestCase):
         fake._sherlock["Alice"] = {"status": "done", "username": "Alice", "results": [], "queries": []}
         fake._render_sherlock()
         self.assertIn("未发现公开账号线索", fake.sherlockNote.text)
+
+    def test_retry_button_reruns_lookup_and_disables_while_searching(self):
+        fake = self._overlay()
+        calls = []
+
+        def retry(title):
+            calls.append(title)
+            return {"status": "searching", "username": "wxid_alice"}
+
+        fake.on_sherlock_retry = retry
+        fake._sherlock["Alice"] = {
+            "status": "error", "username": "wxid_alice", "error": "network down",
+            "queries": [{"label": "微信昵称", "value": "alice"}],
+        }
+        fake._render_sherlock()
+        self.assertTrue(fake.sherlockActions.visible)
+        self.assertTrue(fake.sherlockRetryButton.enabled)
+        self.assertEqual(fake.sherlockRetryButton.text, "重新检索")
+        Overlay._retry_sherlock(fake)
+        self.assertEqual(calls, ["Alice"])
+        self.assertEqual(fake._sherlock["Alice"], {"status": "searching", "username": "wxid_alice"})
+        self.assertFalse(fake.sherlockRetryButton.enabled)
+        self.assertEqual(fake.sherlockRetryButton.text, "检索中…")
+        self.assertIn("正在识别微信昵称/微信号并用 Sherlock", fake.sherlockNote.text)
+
+    def test_retry_failure_is_shown_and_button_hidden_without_state_or_callback(self):
+        fake = self._overlay()
+
+        def broken(title):
+            raise RuntimeError("boom")
+
+        fake.on_sherlock_retry = broken
+        fake._sherlock["Alice"] = {"status": "error", "username": "wxid_alice", "error": "network down"}
+        Overlay._retry_sherlock(fake)
+        self.assertIn("重新检索启动失败", fake._sherlock["Alice"]["error"])
+        self.assertIn("重新检索启动失败", fake.sherlockNote.text)
+        fake.on_sherlock_retry = lambda title: None
+        Overlay._retry_sherlock(fake)
+        self.assertIn("该会话当前无法重新检索", fake.sherlockNote.text)
+        fake._sherlock = {}
+        Overlay._render_sherlock(fake)
+        self.assertFalse(fake.sherlockActions.visible)
+        fake._sherlock["Alice"] = {"status": "done", "username": "wxid_alice", "results": []}
+        fake.on_sherlock_retry = None
+        Overlay._render_sherlock(fake)
+        self.assertFalse(fake.sherlockActions.visible)
 
 
 if __name__ == "__main__":

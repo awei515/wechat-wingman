@@ -862,6 +862,16 @@ def _sherlock_bg(title, username=""):
         sherlock_results.put((title, record))
 
 
+def _start_sherlock(title, username):
+    """启动后台检索；同一会话同时只运行一个。"""
+    if title in _sherlock_running:
+        return {"status": "searching", "username": username}
+    _sherlock_running.add(title)
+    threading.Thread(target=_sherlock_bg, args=(title, username), daemon=True,
+                     name="sherlock-lookup").start()
+    return {"status": "searching", "username": username}
+
+
 def on_chat_opened(title):
     """UI 首次打开白名单会话时调用；旧版按显示名的结果会重查一次。"""
     title = settings.normalize_chat_title(title or "")
@@ -883,13 +893,26 @@ def on_chat_opened(title):
         return None
     if not username:
         return None
-    searching = {"status": "searching", "username": username}
-    if title in _sherlock_running:
-        return searching
-    _sherlock_running.add(title)
-    threading.Thread(target=_sherlock_bg, args=(title, username), daemon=True,
-                     name="sherlock-lookup").start()
-    return searching
+    return _start_sherlock(title, username)
+
+
+def retry_sherlock(title):
+    """用户点「重新检索」时调用：忽略自动开关和已有结果，仍只查白名单私聊。"""
+    title = settings.normalize_chat_title(title or "")
+    if not title:
+        return None
+    if chat_is_ignored(title) or not chat_in_whitelist(title):
+        return {"status": "error", "username": title, "error": "该会话不在分析白名单中，未重新检索。"}
+    if not _sessions_loaded:
+        return {"status": "error", "username": title, "error": "微信会话列表尚未读取完成，请稍后再试。"}
+    item = sessions.get(title) or {}
+    username = str(item.get("username") or "")
+    if item.get("kind") == "group" or username.endswith("@chatroom"):
+        return {"status": "error", "username": username or title, "error": "群聊不进行公开账号检索。"}
+    if not username:
+        return {"status": "error", "username": title, "error": "WeFlow 还没有该会话的联系人标识，暂时无法重新检索。"}
+    log_event("sherlock.retry", chat=title)
+    return _start_sherlock(title, username)
 
 
 def drain_sherlock():
@@ -1008,7 +1031,8 @@ if __name__ == "__main__":
                  on_generate=manual_reply, on_start_chat=start_chat,
                  on_fill=fill_reply,
                  on_clear_all=clear_all_local_history,
-                 on_chat_opened=on_chat_opened)
+                 on_chat_opened=on_chat_opened,
+                 on_sherlock_retry=retry_sherlock)
     sync_overlay_chats()
     if settings.analysis_enabled() and not settings.models_ready():
         ov.set_status("请先在设置中补全当前判断策略和起草模型配置；只读读取不受影响", "warning")
