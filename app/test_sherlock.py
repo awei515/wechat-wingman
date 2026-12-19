@@ -93,6 +93,26 @@ class SherlockParserTests(unittest.TestCase):
         self.assertNotIn("Facebook", passed_sites)
         self.assertEqual(len(passed_sites), len(set(passed_sites)))
 
+    def test_lookup_decodes_windows_gbk_output_without_replacement_chars(self):
+        raw = "[+] 微博: https://weibo.com/u/123\n[*] Search completed with 1 results\n".encode("gbk")
+        completed = subprocess.CompletedProcess([], 0, stdout=raw, stderr=b"")
+        with patch.object(sherlock_lookup, "_command_prefix", return_value=["sherlock"]), \
+                patch.object(sherlock_lookup.subprocess, "run", return_value=completed) as run:
+            found = sherlock_lookup.lookup("测试")
+        self.assertEqual(found, [{"site": "微博", "url": "https://weibo.com/u/123"}])
+        self.assertNotIn("encoding", run.call_args.kwargs)
+        self.assertEqual(run.call_args.kwargs["env"]["PYTHONIOENCODING"], "utf-8")
+
+    def test_parse_found_ignores_replacement_characters(self):
+        stdout = (
+            "[+] Reddit: https://www.reddit.com/user/\ufffd\n"
+            "[+] GitHub: https://github.com/alice\n"
+            "[*] Search completed with 2 results\n"
+        )
+        self.assertEqual(sherlock_lookup.parse_found(stdout), [
+            {"site": "GitHub", "url": "https://github.com/alice"},
+        ])
+
     def test_lookup_rejects_blank_name_and_timeout(self):
         with self.assertRaises(ValueError):
             sherlock_lookup.lookup("  ")
@@ -181,6 +201,18 @@ class SherlockMainTests(unittest.TestCase):
                 patch.object(app_main.threading, "Thread", self._thread_class()):
             self.assertEqual(app_main.on_chat_opened("Alice"), saved)
         self.assertEqual(self.started, [])
+
+    def test_saved_result_with_garbled_url_is_refreshed_once(self):
+        saved = {
+            "status": "done", "username": "wxid_alice",
+            "queries": [{"label": "微信昵称", "value": "alice"}],
+            "results": [{"site": "Reddit", "url": "https://www.reddit.com/user/\ufffd"}],
+        }
+        with patch.object(app_main.settings, "sherlock_lookup_for", return_value=saved), \
+                patch.object(app_main.threading, "Thread", self._thread_class()):
+            state = app_main.on_chat_opened("Alice")
+        self.assertEqual(state, {"status": "searching", "username": "wxid_alice"})
+        self.assertEqual(len(self.started), 1)
 
     def test_legacy_display_name_result_is_rerun_once(self):
         legacy = {"status": "done", "username": "Alice", "results": []}
@@ -328,9 +360,9 @@ class SherlockMainRecordTests(unittest.TestCase):
                          return_value=(domestic, ["微博检索失败：网络连接失败"])):
             record = app_main._sherlock_record(identity)
         self.assertEqual([item["site"] for item in record["results"]],
-                         ["GitHub", "微博", "哔哩哔哩"])
-        self.assertEqual(record["results"][1]["via"], "微信昵称")
-        self.assertEqual(record["results"][1]["query"], "alice")
+                         ["微博", "哔哩哔哩", "GitHub"])
+        self.assertEqual(record["results"][0]["via"], "微信昵称")
+        self.assertEqual(record["results"][0]["query"], "alice")
         self.assertIn("国内平台", record["warnings"][0])
 
     def test_domestic_failure_keeps_sherlock_results(self):
@@ -411,6 +443,55 @@ class SherlockOverlayTests(unittest.TestCase):
         fake._sherlock["Alice"] = {"status": "done", "username": "Alice", "results": [], "queries": []}
         fake._render_sherlock()
         self.assertIn("未发现公开账号线索", fake.sherlockNote.text)
+
+    def test_domestic_results_render_first_and_all_results_are_shown(self):
+        fake = self._overlay()
+        results = [
+            {"site": "GitHub", "url": "https://github.com/alice", "via": "微信昵称"},
+            {"site": "微博", "url": "https://weibo.com/u/123", "via": "微信昵称"},
+            {"site": "哔哩哔哩", "url": "https://space.bilibili.com/42", "via": "微信号"},
+        ]
+        results += [
+            {"site": f"Site{i}", "url": f"https://example.com/{i}", "via": "微信昵称"}
+            for i in range(10)
+        ]
+        fake._sherlock["Alice"] = {
+            "status": "done", "username": "wxid_alice",
+            "queries": [{"label": "微信昵称", "value": "alice"}],
+            "results": results,
+        }
+        fake._render_sherlock()
+        text = fake.sherlockNote.text
+        self.assertIn("国内平台", text)
+        self.assertIn("海外平台", text)
+        self.assertLess(text.index("微博"), text.index("GitHub"))
+        self.assertLess(text.index("哔哩哔哩"), text.index("GitHub"))
+        self.assertLess(text.index("国内平台"), text.index("海外平台"))
+        self.assertIn("找到 13 个", text)
+        self.assertIn("Site9", text)
+        self.assertNotIn("另有", text)
+
+    def test_garbled_cached_results_are_hidden_and_not_counted(self):
+        fake = self._overlay()
+        fake._sherlock["Alice"] = {
+            "status": "done", "username": "wxid_alice",
+            "queries": [{"label": "微信昵称", "value": "alice"}],
+            "results": [
+                {"site": "Reddit", "url": "https://www.reddit.com/user/\ufffd", "via": "微信昵称"},
+                {"site": "GitHub", "url": "https://github.com/alice", "via": "微信昵称"},
+            ],
+        }
+        fake._render_sherlock()
+        text = fake.sherlockNote.text
+        self.assertNotIn("reddit", text.lower())
+        self.assertNotIn("\ufffd", text)
+        self.assertIn("找到 1 个", text)
+        fake._sherlock["Alice"]["results"] = [
+            {"site": "Reddit", "url": "https://www.reddit.com/user/\ufffd", "via": "微信昵称"},
+        ]
+        fake._render_sherlock()
+        self.assertIn("旧结果中含乱码", fake.sherlockNote.text)
+        self.assertNotIn("\ufffd", fake.sherlockNote.text)
 
     def test_retry_button_reruns_lookup_and_disables_while_searching(self):
         fake = self._overlay()

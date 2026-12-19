@@ -2,6 +2,13 @@
 
 ## 未发布（2026-12-19）
 
+### 公开账号检索结果显示与乱码修复
+
+- `Overlay._render_sherlock` 不再只显示前 8 条：全部结果放入可滚动的 `QTextBrowser` 中，微博、哔哩哔哩等国内平台结果置顶并分为「国内平台」「海外平台」两组；链接仅在用户点击时由系统浏览器打开。
+- 修复 Windows 中文环境下 Sherlock 子进程按 GBK/CP936 写 stdout、应用却按 UTF-8 解码导致的 U+FFFD 乱码：`sherlock_lookup.lookup` 改为捕获原始字节，优先 UTF-8，回退系统编码/GB18030/CP936，并给子进程设置 `PYTHONIOENCODING=utf-8`/`PYTHONUTF8=1`；解析与合并时跳过含替换符的条目。
+- 旧缓存中含 U+FFFD 的结果在界面隐藏且不计入数量；自动检索开启时，`on_chat_opened` 会对这类旧缓存重查一次，也可手动点「重新检索」覆盖。
+- 新增 GBK 输出解码、解析过滤、国内结果置顶/全部展示、乱码旧缓存重查与隐藏测试；更新 README、ARCHITECTURE、PRIVACY、TROUBLESHOOTING 说明。
+
 ### 按会话自动回复与「换个话题」
 
 - 聊天页新增「换个话题」按钮：通过 `core/draft.py` 的 `draft_topics` 生成 3 条候选，要求先轻轻接住对方上一句，再自然转向新话题；保留关系、关键信息、风格、时间和天气上下文，不自动发送，手动生成请求不触发自动回复。

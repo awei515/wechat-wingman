@@ -23,6 +23,12 @@ _WEIBO_VISITOR = "https://passport.weibo.com/visitor/genvisitor2"
 _WEIBO_PROFILE = "https://weibo.com/ajax/profile/info?screen_name="
 _BILI_HOME = "https://www.bilibili.com/"
 _BILI_SEARCH = "https://api.bilibili.com/x/web-interface/search/type"
+DOMESTIC_SITES = ("微博", "哔哩哔哩")
+
+
+def is_domestic_result(item) -> bool:
+    """公开账号结果是否来自国内平台。"""
+    return isinstance(item, dict) and str(item.get("site") or "").strip() in DOMESTIC_SITES
 
 
 def _norm(value: str) -> str:

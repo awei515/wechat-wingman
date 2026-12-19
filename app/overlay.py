@@ -13,7 +13,7 @@ from PySide6.QtCore import QObject, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QSizeGrip, QSizePolicy,
-    QStackedWidget, QVBoxLayout, QWidget,
+    QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 from qfluentwidgets import (
     BodyLabel, CardWidget, CheckBox, ComboBox, EditableComboBox, FluentIcon as FIF,
@@ -22,7 +22,7 @@ from qfluentwidgets import (
     setCustomStyleSheet, setFont, setTheme, setThemeColor,
 )
 
-from app import settings, wechat_data
+from app import cn_lookup, settings, wechat_data
 from app.version import VERSION
 from core import jev_client, llm, providers, relationship, style_distill, vision
 from core.questions import CHOICE_LABELS, JUDGE_QUESTIONS, build_state
@@ -595,13 +595,19 @@ class Overlay:
         self.autoReplyNote.setWordWrap(True)
         self.autoReplyNote.setAccessibleName("自动回复状态")
         body.addWidget(self.autoReplyNote)
-        self.sherlockNote = _label("", 11, _MUTED)
-        self.sherlockNote.setTextFormat(Qt.RichText)
-        self.sherlockNote.setWordWrap(True)
+        self.sherlockNote = QTextBrowser()
         self.sherlockNote.setOpenExternalLinks(False)
-        self.sherlockNote.setTextInteractionFlags(Qt.TextBrowserInteraction)
-        self.sherlockNote.linkActivated.connect(self._open_sherlock_link)
+        self.sherlockNote.setOpenLinks(False)
+        self.sherlockNote.setReadOnly(True)
+        self.sherlockNote.setFrameShape(QFrame.NoFrame)
+        self.sherlockNote.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.sherlockNote.setMaximumHeight(230)
+        self.sherlockNote.setMinimumHeight(72)
+        self.sherlockNote.setStyleSheet(
+            f"QTextBrowser {{ background: transparent; border: none; color: {_MUTED}; }}")
+        self.sherlockNote.anchorClicked.connect(self._open_sherlock_link)
         self.sherlockNote.setAccessibleName("公开账号检索结果")
+        self.sherlockNote.setToolTip("结果较多时可在框内滚动查看；点链接会在浏览器打开，均可能误报。")
         self.sherlockNote.hide()
         body.addWidget(self.sherlockNote)
         self.sherlockActions = QWidget()
@@ -2574,7 +2580,7 @@ class Overlay:
             self._render_sherlock()
 
     def _open_sherlock_link(self, url):
-        parsed = QUrl(str(url or ""))
+        parsed = url if isinstance(url, QUrl) else QUrl(str(url or ""))
         if parsed.scheme().lower() not in ("http", "https") or not parsed.host():
             return
         QDesktopServices.openUrl(parsed)
@@ -2586,6 +2592,10 @@ class Overlay:
             self.sherlockNote.hide()
             self.sherlockActions.hide()
             return
+
+        def clean(value):
+            return str(value or "").replace("\ufffd", "")
+
         status = state.get("status")
         queries = [
             query for query in (state.get("queries") or [])
@@ -2593,39 +2603,64 @@ class Overlay:
         ]
         query_parts = []
         for query in queries:
-            label = html.escape(str(query.get("label") or "微信昵称"), quote=True)
-            value = html.escape(str(query.get("value") or ""), quote=True)
+            label = html.escape(clean(query.get("label") or "微信昵称"), quote=True)
+            value = html.escape(clean(query.get("value") or ""), quote=True)
             query_parts.append(f"{label}「{value}」")
         query_text = "、".join(query_parts)
-        username = str(state.get("username") or title)
+        username = clean(state.get("username") or title)
         safe_user = html.escape(username, quote=True)
         if status == "searching":
             text = "正在识别微信昵称/微信号并用 Sherlock 与国内平台检索公开账号…"
         elif status == "error":
-            error = html.escape(str(state.get("error") or "未知错误")[:300], quote=True)
+            error = html.escape(clean(state.get("error") or "未知错误")[:300], quote=True)
             prefix = f"公开账号检索按 {query_text} 失败" if query_text else f"公开账号检索按「{safe_user}」失败"
             text = f"{prefix}：{error}（本会话不会自动重试，可点「重新检索」）"
         else:
             results = state.get("results") or []
             when = html.escape(str(state.get("at") or ""), quote=True)
             basis = f"按 {query_text}" if query_text else f"按旧版会话显示名「{safe_user}」"
-            if results:
+            valid = []
+            for item in results:
+                if not isinstance(item, dict):
+                    continue
+                raw_site = str(item.get("site") or "")
+                raw_url = str(item.get("url") or "")
+                if "\ufffd" in raw_site or "\ufffd" in raw_url:
+                    continue
+                site = clean(raw_site).strip()
+                url_text = raw_url.strip()
+                via = clean(item.get("via")).strip()
+                if not site or not url_text.lower().startswith(("http://", "https://")):
+                    continue
+                valid.append((item, site, url_text, via))
+            # 国内平台置顶；组内保持原有顺序。
+            valid.sort(key=lambda entry: 0 if cn_lookup.is_domestic_result(entry[0]) else 1)
+            if valid:
                 lines = []
-                for item in results[:8]:
-                    site = html.escape(str(item.get("site") or ""), quote=True)
-                    raw_url = str(item.get("url") or "")
-                    if not raw_url.lower().startswith(("http://", "https://")):
+                groups = (
+                    ("国内平台", [entry for entry in valid if cn_lookup.is_domestic_result(entry[0])]),
+                    ("海外平台", [entry for entry in valid if not cn_lookup.is_domestic_result(entry[0])]),
+                )
+                for group_label, group in groups:
+                    if not group:
                         continue
-                    url = html.escape(raw_url, quote=True)
-                    via = html.escape(str(item.get("via") or ""), quote=True)
-                    via_text = f"（{via}）" if via else ""
-                    lines.append(f'• {site}{via_text}：<a href="{url}">{url}</a>')
-                more = f"<br>… 另有 {len(results) - 8} 个结果，已在配置中保存。" if len(results) > 8 else ""
-                text = (f"公开账号检索 {basis}找到 {len(results)} 个账号线索"
-                        f"（可能误报，请点开核对）：<br>" + "<br>".join(lines) + more)
+                    if lines:
+                        lines.append("")
+                    lines.append(f'<b style="color:{_MUTED}">{group_label}</b>')
+                    for _, site, raw_url, via in group:
+                        url = html.escape(raw_url, quote=True)
+                        via_text = f"（{html.escape(via, quote=True)}）" if via else ""
+                        lines.append(
+                            f'• {html.escape(site, quote=True)}{via_text}：'
+                            f'<a href="{url}">{url}</a>')
+                text = (f"公开账号检索 {basis}找到 {len(valid)} 个账号线索"
+                        f"（可能误报，请点开核对，可在结果框内滚动查看）：<br>" + "<br>".join(lines))
+            elif results:
+                text = (f"公开账号检索 {basis}完成：旧结果中含乱码，已隐藏；"
+                        "请点「重新检索」获取干净结果。")
             else:
                 text = f"公开账号检索 {basis}完成：未发现公开账号线索。"
-            warnings = [str(item) for item in (state.get("warnings") or []) if item]
+            warnings = [clean(item) for item in (state.get("warnings") or []) if item]
             if warnings:
                 warning = html.escape("；".join(warnings)[:300], quote=True)
                 text += f'<br><span style="color:{_MUTED}">部分检索未完成：{warning}</span>'
@@ -2633,9 +2668,13 @@ class Overlay:
                 text += f'<br><span style="color:{_MUTED}">检索于 {when} · 已检索过的会话不会自动重复，可点「重新检索」</span>'
         self.sherlockNote.setText(text)
         self.sherlockNote.setToolTip(
-            "只用微信昵称和微信号查询主流平台与微博、哔哩哔哩（不用备注）；昵称或微信号也可能被他人使用，结果可能误报。"
+            "只用微信昵称和微信号查询国内平台与海外平台（不用备注）；"
+            "结果较多时可在框内滚动查看；昵称或微信号也可能被他人使用，结果可能误报。"
         )
         self.sherlockNote.show()
+        scrollbar = getattr(self.sherlockNote, "verticalScrollBar", None)
+        if callable(scrollbar):
+            scrollbar().setValue(0)
         self.sherlockRetryButton.setEnabled(status != "searching")
         self.sherlockRetryButton.setText("检索中…" if status == "searching" else "重新检索")
         if self.on_sherlock_retry:

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import importlib.util
+import locale
 import os
 import re
 import shutil
@@ -36,6 +37,24 @@ class SherlockUnavailable(RuntimeError):
     """没有安装 Sherlock，或者无法启动它。"""
 
 
+def _decode_output(raw) -> str:
+    """解码子进程输出；Windows 上 Sherlock 可能按 GBK 写标准输出。"""
+    if raw is None:
+        return ""
+    if isinstance(raw, str):
+        return raw
+    encodings = []
+    for encoding in ("utf-8", locale.getpreferredencoding(False), "gb18030", "cp936"):
+        if encoding and encoding.lower() not in {item.lower() for item in encodings}:
+            encodings.append(encoding)
+    for encoding in encodings:
+        try:
+            return raw.decode(encoding)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return raw.decode("utf-8", "replace")
+
+
 def _command_prefix() -> list[str]:
     """优先使用与当前解释器同目录的 sherlock，再用 python -m。"""
     if getattr(sys, "frozen", False):
@@ -58,7 +77,7 @@ def parse_found(stdout: str) -> list[dict]:
         if not match:
             continue
         site, url = match.group(1).strip(), match.group(2).strip()
-        if not site or url in seen:
+        if not site or url in seen or "\ufffd" in site or "\ufffd" in url:
             continue
         seen.add(url)
         found.append({"site": site, "url": url})
@@ -82,17 +101,20 @@ def lookup(username: str, *, site_timeout: float = 5.0, overall_timeout: float =
         command.extend(["--site", site])
     command.append(username)
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
     try:
         completed = subprocess.run(
-            command, capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=max(1.0, float(overall_timeout)), creationflags=creationflags,
+            command, capture_output=True, timeout=max(1.0, float(overall_timeout)),
+            creationflags=creationflags, env=env,
         )
     except FileNotFoundError as exc:
         raise SherlockUnavailable("未找到 sherlock 可执行文件。") from exc
     except subprocess.TimeoutExpired as exc:
         raise TimeoutError("Sherlock 检索超时。") from exc
-    stdout = completed.stdout or ""
-    stderr = completed.stderr or ""
+    stdout = _decode_output(completed.stdout)
+    stderr = _decode_output(completed.stderr)
     # Sherlock 某些版本在缺少结果时仍返回 0；用完成标记判断是否真的跑完。
     if "Search completed" not in stdout and "Search completed" not in stderr:
         detail = (stderr or stdout).strip().splitlines()

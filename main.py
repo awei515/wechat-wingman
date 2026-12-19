@@ -943,6 +943,8 @@ def _sherlock_record(identity):
                 continue
             site = str(item.get("site") or "")
             url = str(item.get("url") or "")
+            if not site or not url or "\ufffd" in site or "\ufffd" in url:
+                continue
             key = (site, url)
             if key in seen:
                 continue
@@ -978,6 +980,8 @@ def _sherlock_record(identity):
             failed_queries += 1
     if attempted and failed_queries == attempted:
         raise RuntimeError("；".join(failures))
+    # 国内平台置顶，其余平台保持原顺序；渲染时也会按同样规则排序旧记录。
+    found.sort(key=lambda item: 0 if cn_lookup.is_domestic_result(item) else 1)
     record = {
         "status": "done",
         "username": str(identity.get("username") or ""),
@@ -1038,7 +1042,8 @@ def on_chat_opened(title):
         return None
     existing = settings.sherlock_lookup_for(title, "wechat")
     auto = settings.sherlock_auto()
-    if existing and (existing.get("queries") or not auto):
+    if existing and (existing.get("queries") or not auto) and not (
+            auto and _sherlock_cache_has_garbled(existing)):
         return existing
     if not auto:
         return None
@@ -1051,6 +1056,18 @@ def on_chat_opened(title):
     if not username:
         return None
     return _start_sherlock(title, username)
+
+
+def _sherlock_cache_has_garbled(record):
+    """旧版本把 GBK 输出按 UTF-8 解码，缓存里可能含有乱码；打开时重查一次。"""
+    if not isinstance(record, dict):
+        return False
+    for item in record.get("results") or []:
+        if not isinstance(item, dict):
+            continue
+        if "\ufffd" in str(item.get("url") or "") or "\ufffd" in str(item.get("site") or ""):
+            return True
+    return False
 
 
 def retry_sherlock(title):
