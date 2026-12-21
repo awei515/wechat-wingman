@@ -203,7 +203,7 @@ def key_info_gaps(title: str, app_key: str | None = None) -> list[str]:
     return [label for field, label in (("age", "年龄"), ("birthday", "生日")) if not info[field]]
 
 def sherlock_auto() -> bool:
-    """打开会话时是否自动做一次 Sherlock 公开账号检索；默认开启。"""
+    """打开会话时是否自动做一次公开账号检索（仅抖音/快手/微博）；默认开启。"""
     return bool(_read("sherlock_auto", True))
 
 
@@ -218,7 +218,7 @@ def weather_city() -> str:
 
 
 def sherlock_lookup_for(title: str, app_key: str | None = None) -> dict | None:
-    """某个会话已经留存的那次 Sherlock 结果；没有就返回 None。"""
+    """某个会话已经留存的那次公开账号检索结果；没有就返回 None。"""
     name = normalize_chat_title(title or "")
     if not name:
         return None
@@ -234,7 +234,7 @@ def sherlock_lookup_for(title: str, app_key: str | None = None) -> dict | None:
 
 
 def set_sherlock_lookup(title: str, record: dict, app_key: str | None = None) -> None:
-    """保存一个会话的 Sherlock 结果，使它以后不会再被自动检索。"""
+    """保存一个会话的公开账号检索结果，使它以后不会再被自动检索。"""
     name = normalize_chat_title(title or "")
     if not name:
         return

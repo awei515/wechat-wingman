@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""国内公开平台检索：微博、哔哩哔哩。
+"""国内公开平台检索：抖音、快手、微博。
 
 只由公开账号检索的后台线程调用；不读写配置文件、不打开浏览器，只读取
 公开搜索/资料接口。查询词仅使用微信昵称或微信号，不读取聊天正文。
 """
 from __future__ import annotations
 
-import http.cookiejar
+import html
 import json
 import re
 import urllib.error
@@ -21,9 +21,7 @@ _UA = (
 )
 _WEIBO_VISITOR = "https://passport.weibo.com/visitor/genvisitor2"
 _WEIBO_PROFILE = "https://weibo.com/ajax/profile/info?screen_name="
-_BILI_HOME = "https://www.bilibili.com/"
-_BILI_SEARCH = "https://api.bilibili.com/x/web-interface/search/type"
-DOMESTIC_SITES = ("微博", "哔哩哔哩")
+DOMESTIC_SITES = ("抖音", "快手", "微博")
 
 
 def is_domestic_result(item) -> bool:
@@ -33,6 +31,11 @@ def is_domestic_result(item) -> bool:
 
 def _norm(value: str) -> str:
     return re.sub(r"\s+", "", str(value or "")).casefold()
+
+
+def _strip_tags(value: str) -> str:
+    text = re.sub(r"<[^>]+>", " ", value or "")
+    return re.sub(r"\s+", " ", html.unescape(text)).strip()
 
 
 def _open(request, opener=None):
@@ -46,7 +49,17 @@ def _open(request, opener=None):
         raise RuntimeError("网络连接失败") from exc
 
 
-def _lookup_weibo(query: str):
+def _fetch_text(url: str) -> str:
+    request = urllib.request.Request(url, headers={
+        "User-Agent": _UA,
+        "Accept-Language": "zh-CN,zh;q=0.9",
+        "Accept": "text/html,application/xhtml+xml",
+    })
+    with _open(request) as response:
+        return response.read().decode("utf-8", "replace")
+
+
+def _lookup_weibo_exact(query: str):
     """用匿名访客 cookie 按微博昵称查资料；查不到时返回空列表。"""
     visitor = urllib.request.Request(
         _WEIBO_VISITOR,
@@ -93,72 +106,199 @@ def _lookup_weibo(query: str):
         return []
     idstr = str(user.get("idstr") or user.get("id") or "")
     url = f"https://weibo.com/u/{idstr}" if idstr else "https://weibo.com/n/" + urllib.parse.quote(screen_name)
-    return [{"site": "微博", "url": url}]
+    return [{"site": "微博", "name": screen_name, "url": url}]
 
 
-def _bilibili_opener():
-    jar = http.cookiejar.CookieJar()
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-    home = urllib.request.Request(_BILI_HOME, headers={
-        "User-Agent": _UA,
-        "Accept-Language": "zh-CN,zh;q=0.9",
+def _bing_search(query: str, suffix: str = "抖音号"):
+    """读取 Bing 搜索结果，返回 [(链接, 标题, 摘要)]。"""
+    url = "https://cn.bing.com/search?" + urllib.parse.urlencode({
+        "q": f"{query} {suffix}", "setlang": "zh-Hans",
     })
-    with _open(home, opener) as response:
-        response.read()
-    return opener
+    page = _fetch_text(url)
+    results = []
+    for match in re.finditer(
+            r'<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>\s*</h2>', page, re.S):
+        href = html.unescape(match.group(1))
+        title = _strip_tags(match.group(2))
+        snippet = _strip_tags(page[match.end():match.end() + 600])
+        results.append((href, title, snippet))
+    return results
 
 
-def _lookup_bilibili(query: str):
-    """匿名搜索 B 站用户，只接受昵称完全一致的账号。"""
-    opener = _bilibili_opener()
-    params = urllib.parse.urlencode({
-        "search_type": "bili_user", "keyword": query, "page": 1,
+def _bing_results(query: str):
+    return _bing_search(query, "抖音号")
+
+
+def _so_results(query: str, suffix: str):
+    """读取 360 搜索结果，返回 [(data-mdurl, 标题, 摘要)]。"""
+    url = "https://www.so.com/s?" + urllib.parse.urlencode({
+        "q": f"{query} {suffix}",
     })
-    request = urllib.request.Request(
-        f"{_BILI_SEARCH}?{params}",
-        headers={
-            "User-Agent": _UA,
-            "Referer": "https://search.bilibili.com/",
-            "Accept": "application/json",
-        },
-    )
-    with _open(request, opener) as response:
-        payload = json.loads(response.read().decode("utf-8", "replace"))
-    if not isinstance(payload, dict):
-        raise RuntimeError("B站接口返回格式异常")
-    if payload.get("code") != 0:
-        raise RuntimeError(str(payload.get("message") or "B站接口返回错误")[:120])
-    data = payload.get("data")
-    results = data.get("result") if isinstance(data, dict) else None
+    page = _fetch_text(url)
+    results = []
+    for match in re.finditer(r'<h3[^>]*>.*?</h3>', page, re.S):
+        heading = match.group(0)
+        anchor = re.search(
+            r'<a[^>]*data-mdurl="([^"]+)"[^>]*>(.*?)</a>', heading, re.S)
+        if not anchor:
+            continue
+        href = html.unescape(anchor.group(1))
+        title = _strip_tags(anchor.group(2))
+        snippet = _strip_tags(page[match.end():match.end() + 500])
+        results.append((href, title, snippet))
+    return results
+
+
+def _display_name(title: str, platform: str) -> str:
+    name = re.split(
+        rf"\s*[_\-–—|]\s*{re.escape(platform)}", title or "", maxsplit=1)[0]
+    name = re.sub(r"\s+", " ", name).strip()
+    name = re.sub(
+        rf"\s*的?\s*{re.escape(platform)}(?:号)?\s*$", "", name).strip()
+    name = re.sub(r"\s*的\s*", "的", name)
+    name = re.sub(r"的$", "", name).strip()
+    return name[:80]
+
+
+def _weibo_profile_from_search(query: str):
+    """用公开搜索索引补查微博主页，只接受标题含查询词的站内主页链接。"""
+    candidates = []
+    seen = set()
+    results = []
+    for suffix in ("微博",):
+        results.extend(_bing_search(query, suffix))
+        results.extend(_so_results(query, suffix))
+    for href, title, _snippet in results:
+        if _norm(query) not in _norm(title):
+            continue
+        profile = re.match(r"https?://(?:www\.)?weibo\.com/u/(\d+)(?:[/?#]|$)", href)
+        if profile:
+            url = "https://weibo.com/u/" + profile.group(1)
+        else:
+            profile = re.match(
+                r"https?://(?:www\.)?weibo\.com/n/([^/?#]+)", href)
+            if profile:
+                name = urllib.parse.unquote(profile.group(1))
+                url = "https://weibo.com/n/" + urllib.parse.quote(name)
+            else:
+                profile = re.match(
+                    r"https?://(?:www\.)?weibo\.com/([A-Za-z0-9_-]+)(?:[/?#]|$)",
+                    href)
+                if not profile or profile.group(1).lower() in (
+                        "u", "n", "p", "home", "search", "login"):
+                    continue
+                url = "https://weibo.com/" + profile.group(1)
+        if url in seen:
+            continue
+        seen.add(url)
+        name = _display_name(title, "微博")
+        if not name:
+            name = urllib.parse.unquote(href.rsplit("/", 1)[-1])
+        candidates.append({"site": "微博", "name": name, "url": url})
+        if len(candidates) >= 3:
+            break
+    return candidates
+
+
+def _lookup_weibo(query: str):
+    exact = []
+    first_error = None
+    try:
+        exact = _lookup_weibo_exact(query)
+    except RuntimeError as exc:
+        first_error = exc
+    if exact:
+        return exact
+    try:
+        found = _weibo_profile_from_search(query)
+    except RuntimeError:
+        if first_error is not None:
+            raise first_error
+        raise
+    if found:
+        return found
+    if first_error is not None:
+        raise first_error
+    return []
+
+
+def _lookup_douyin(query: str):
+    """通过公开搜索索引查抖音用户主页，只保留标题含查询词的站内主页。"""
     found = []
-    for item in results or []:
-        if not isinstance(item, dict):
+    seen = set()
+    for href, title, _snippet in _bing_results(query):
+        match = re.match(r"https://www\.douyin\.com/user/([A-Za-z0-9_-]+)", href)
+        if not match or _norm(query) not in _norm(title):
             continue
-        if _norm(item.get("uname")) != _norm(query):
+        url = "https://www.douyin.com/user/" + match.group(1)
+        if url in seen:
             continue
-        mid = str(item.get("mid") or "").strip()
-        if not mid:
+        seen.add(url)
+        found.append({"site": "抖音", "name": _display_name(title, "抖音"), "url": url})
+        if len(found) >= 3:
+            return found
+    if found:
+        return found
+    # Bing 没有结果时用 360 兜底。
+    for href, title, _snippet in _so_results(query, "抖音号"):
+        match = re.match(r"https://www\.douyin\.com/user/([A-Za-z0-9_-]+)", href)
+        if not match or _norm(query) not in _norm(title):
             continue
-        found.append({"site": "哔哩哔哩", "url": f"https://space.bilibili.com/{mid}"})
+        url = "https://www.douyin.com/user/" + match.group(1)
+        if url in seen:
+            continue
+        seen.add(url)
+        found.append({"site": "抖音", "name": _display_name(title, "抖音"), "url": url})
         if len(found) >= 3:
             break
     return found
 
 
-def lookup(query: str) -> tuple[list[dict], list[str]]:
-    """查询微博、B站，返回 ``(结果, 部分失败提示)``。
+def _lookup_kuaishou(query: str):
+    """通过公开搜索索引查快手主页/直播页（快手站内搜索需要验证码）。"""
+    found = []
+    seen = set()
+    for suffix in ("快手 主页", "快手号"):
+        for href, title, _snippet in _so_results(query, suffix):
+            if _norm(query) not in _norm(title):
+                continue
+            profile = re.match(r"https://(?:www\.)?kuaishou\.com/profile/([A-Za-z0-9_-]+)", href)
+            live = re.match(r"https://live\.kuaishou\.com/u/([A-Za-z0-9_-]+)", href)
+            if profile:
+                url = "https://www.kuaishou.com/profile/" + profile.group(1)
+            elif live:
+                url = "https://live.kuaishou.com/u/" + live.group(1)
+            else:
+                continue
+            if url in seen:
+                continue
+            seen.add(url)
+            found.append({"site": "快手", "name": _display_name(title, "快手"), "url": url})
+            if len(found) >= 3:
+                return found
+        if found:
+            return found
+    return found
 
-    使用微信昵称或微信号作为关键词；两个平台都失败时抛异常。这里不打开
+
+def lookup(query: str) -> tuple[list[dict], list[str]]:
+    """查询抖音、快手、微博，返回 ``(结果, 部分失败提示)``。
+
+    使用微信昵称或微信号作为关键词；三个平台都失败时抛异常。这里不打开
     浏览器、不登录账号，也不把查询词作为日志正文输出。
     """
     query = str(query or "").strip()
     if not query:
         raise ValueError("没有可用于检索的昵称或微信号。")
-    platforms = (("微博", _lookup_weibo), ("哔哩哔哩", _lookup_bilibili))
+    platforms = (
+        ("抖音", _lookup_douyin),
+        ("快手", _lookup_kuaishou),
+        ("微博", _lookup_weibo),
+    )
     found: list[dict] = []
     warnings: list[str] = []
     succeeded = 0
-    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="cn-lookup") as pool:
+    with ThreadPoolExecutor(max_workers=3, thread_name_prefix="cn-lookup") as pool:
         futures = [(name, pool.submit(fn, query)) for name, fn in platforms]
         for name, future in futures:
             try:

@@ -15,7 +15,7 @@ import traceback
 from collections import deque
 
 from app import settings, update, wechat_contacts, wechat_data, wechat_input, worker
-from app import cn_lookup, sherlock_lookup
+from app import cn_lookup
 from app.message_store import align_messages
 from app.overlay import Overlay
 from app.version import VERSION
@@ -45,6 +45,7 @@ _reader_was_error = False
 _overlay_titles = []
 _sherlock_running = set()
 _sherlock_gate = threading.Semaphore(1)
+CN_LOOKUP_CACHE_VERSION = 2
 _sessions_loaded = False
 current_chat_queue = queue.Queue()
 _watch_stop = threading.Event()
@@ -930,7 +931,7 @@ def drain_reader():
 
 
 def _sherlock_record(identity):
-    """按微信昵称、微信号检索 Sherlock 与国内公开平台，合并去重。"""
+    """按微信昵称、微信号检索抖音、快手、微博公开账号，合并去重。"""
     queries = list(identity.get("queries") or [])
     if not queries:
         raise RuntimeError("该联系人没有可用的微信昵称或微信号，未检索。")
@@ -942,9 +943,10 @@ def _sherlock_record(identity):
 
     def merge(items, label, value):
         for item in items or []:
-            if not isinstance(item, dict):
+            if not isinstance(item, dict) or not cn_lookup.is_domestic_result(item):
                 continue
             site = str(item.get("site") or "")
+            name = str(item.get("name") or "")
             url = str(item.get("url") or "")
             if not site or not url or "\ufffd" in site or "\ufffd" in url:
                 continue
@@ -952,7 +954,10 @@ def _sherlock_record(identity):
             if key in seen:
                 continue
             seen.add(key)
-            found.append({"site": site, "url": url, "via": label, "query": value})
+            found.append({
+                "site": site, "name": name, "url": url,
+                "via": label, "query": value,
+            })
 
     for query in queries:
         label = str(query.get("label") or "微信昵称")
@@ -961,14 +966,6 @@ def _sherlock_record(identity):
             continue
         attempted += 1
         query_ok = False
-        try:
-            items = sherlock_lookup.lookup(value)
-        except Exception as exc:
-            message = redact_text(str(exc) or exc.__class__.__name__)[:200]
-            failures.append(f"{label}检索失败：{message}")
-        else:
-            query_ok = True
-            merge(items, label, value)
         try:
             items, cn_warnings = cn_lookup.lookup(value)
         except Exception as exc:
@@ -983,10 +980,10 @@ def _sherlock_record(identity):
             failed_queries += 1
     if attempted and failed_queries == attempted:
         raise RuntimeError("；".join(failures))
-    # 国内平台置顶，其余平台保持原顺序；渲染时也会按同样规则排序旧记录。
-    found.sort(key=lambda item: 0 if cn_lookup.is_domestic_result(item) else 1)
     record = {
         "status": "done",
+        "cache_version": CN_LOOKUP_CACHE_VERSION,
+        "platforms": list(cn_lookup.DOMESTIC_SITES),
         "username": str(identity.get("username") or ""),
         "identity": {
             "nick_name": str(identity.get("nick_name") or ""),
@@ -1002,7 +999,7 @@ def _sherlock_record(identity):
 
 
 def _sherlock_bg(title, username=""):
-    """后台线程：解析联系人昵称/微信号并跑 Sherlock，不碰 Qt 或配置文件。"""
+    """后台线程：解析联系人昵称/微信号并查询抖音/快手/微博，不碰 Qt 或配置文件。"""
     with _sherlock_gate:
         identity = None
         try:
@@ -1013,6 +1010,8 @@ def _sherlock_bg(title, username=""):
             log_event("sherlock.failed", level="warning", chat=title, error=message)
             record = {
                 "status": "error",
+                "cache_version": CN_LOOKUP_CACHE_VERSION,
+                "platforms": list(cn_lookup.DOMESTIC_SITES),
                 "username": str(username or title),
                 "error": message,
                 "at": time.strftime("%Y-%m-%d %H:%M"),
@@ -1037,7 +1036,7 @@ def _start_sherlock(title, username):
 
 
 def on_chat_opened(title):
-    """UI 首次打开白名单会话时调用；旧版按显示名的结果会重查一次。"""
+    """UI 首次打开白名单会话时调用；旧版含海外/B站的结果会重查一次。"""
     title = settings.normalize_chat_title(title or "")
     if not title:
         return None
@@ -1045,8 +1044,8 @@ def on_chat_opened(title):
         return None
     existing = settings.sherlock_lookup_for(title, "wechat")
     auto = settings.sherlock_auto()
-    if existing and (existing.get("queries") or not auto) and not (
-            auto and _sherlock_cache_has_garbled(existing)):
+    if existing and _sherlock_cache_current(existing) and (
+            existing.get("queries") or not auto):
         return existing
     if not auto:
         return None
@@ -1071,6 +1070,13 @@ def _sherlock_cache_has_garbled(record):
         if "\ufffd" in str(item.get("url") or "") or "\ufffd" in str(item.get("site") or ""):
             return True
     return False
+
+
+def _sherlock_cache_current(record):
+    """缓存是否来自当前“仅抖音/快手/微博”的检索版本。"""
+    return (isinstance(record, dict)
+            and record.get("cache_version") == CN_LOOKUP_CACHE_VERSION
+            and not _sherlock_cache_has_garbled(record))
 
 
 def retry_sherlock(title):

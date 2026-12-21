@@ -3,7 +3,7 @@
 
 WeFlow 的 contact.db 是 SQLCipher 加密库，配置保存在 ``~/.weflow-cli/config.json``。
 本模块只做 SELECT，使用只读 URI 打开，不复制或修改原始数据库；读取出的备注
-（remark）不参与 Sherlock 查询，仅返回给界面用于显示会话标题映射。
+（remark）不参与公开账号检索，仅返回给界面用于显示会话标题映射。
 """
 from __future__ import annotations
 
@@ -95,7 +95,7 @@ def _text(value) -> str:
 
 
 def identity_queries(nick_name: str, alias: str) -> list[dict]:
-    """返回用于 Sherlock 的目标词；只接受微信昵称和微信号，不用备注。"""
+    """返回用于公开账号检索的目标词；只接受微信昵称和微信号，不用备注。"""
     queries: list[dict] = []
     seen: set[str] = set()
     for label, value in (("微信昵称", nick_name), ("微信号", alias)):

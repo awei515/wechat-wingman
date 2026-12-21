@@ -601,13 +601,15 @@ class Overlay:
         self.sherlockNote.setReadOnly(True)
         self.sherlockNote.setFrameShape(QFrame.NoFrame)
         self.sherlockNote.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.sherlockNote.setMaximumHeight(230)
-        self.sherlockNote.setMinimumHeight(72)
+        self.sherlockNote.setMaximumHeight(96)
+        self.sherlockNote.setMinimumHeight(24)
+        self.sherlockNote.document().setDocumentMargin(0)
         self.sherlockNote.setStyleSheet(
-            f"QTextBrowser {{ background: transparent; border: none; color: {_MUTED}; }}")
+            f"QTextBrowser {{ background: transparent; border: none; color: {_MUTED}; "
+            f"font-size: 11px; }}")
         self.sherlockNote.anchorClicked.connect(self._open_sherlock_link)
         self.sherlockNote.setAccessibleName("公开账号检索结果")
-        self.sherlockNote.setToolTip("结果较多时可在框内滚动查看；点链接会在浏览器打开，均可能误报。")
+        self.sherlockNote.setToolTip("只查抖音/快手/微博；结果较多时可在框内滚动，点链接会在浏览器打开，均可能误报。")
         self.sherlockNote.hide()
         body.addWidget(self.sherlockNote)
         self.sherlockActions = QWidget()
@@ -616,7 +618,7 @@ class Overlay:
         sherlock_action_row.addStretch(1)
         self.sherlockRetryButton = PushButton("重新检索")
         self.sherlockRetryButton.setAccessibleName("重新检索公开账号")
-        self.sherlockRetryButton.setToolTip("用微信昵称和微信号重新检索主流及国内平台，并覆盖当前结果")
+        self.sherlockRetryButton.setToolTip("用微信昵称和微信号重新检索抖音、快手、微博，并覆盖当前结果")
         self.sherlockRetryButton.clicked.connect(self._retry_sherlock)
         sherlock_action_row.addWidget(self.sherlockRetryButton)
         self.sherlockActions.hide()
@@ -845,7 +847,7 @@ class Overlay:
             "只向 GitHub 查最新版本号，不发送任何数据。国内访问 GitHub 慢的话关掉也行。"
         ))
         sherlock_row = QHBoxLayout()
-        sherlock_row.addWidget(_label("打开会话时自动检索公开账号（Sherlock + 微博/B站）", 13), 1)
+        sherlock_row.addWidget(_label("打开会话时自动检索公开账号（抖音/快手/微博）", 13), 1)
         self.sherlockSwitch = SwitchButton()
         self.sherlockSwitch.setOnText("开")
         self.sherlockSwitch.setOffText("关")
@@ -854,8 +856,7 @@ class Overlay:
         box.addLayout(sherlock_row)
         box.addWidget(self._hint(
             "每个白名单会话只自动检索一次（可点会话里的「重新检索」再次执行）；群聊会跳过。"
-            "Sherlock 只查 11 个主流平台（GitHub、Twitter/X、Instagram、YouTube、Reddit、TikTok、"
-            "LinkedIn、Telegram、Pinterest、Threads、Bluesky），另查国内微博和哔哩哔哩；昵称和微信号会发送给这些平台，"
+            "只查抖音、快手、微博的公开账号；昵称和微信号会作为关键词发送给公开搜索引擎/平台，"
             "结果可能有误报，请自行核对。"
         ))
         weather_row = QHBoxLayout()
@@ -2617,25 +2618,33 @@ class Overlay:
         ]
         query_parts = []
         for query in queries:
-            label = html.escape(clean(query.get("label") or "微信昵称"), quote=True)
-            value = html.escape(clean(query.get("value") or ""), quote=True)
+            label = clean(query.get("label") or "微信昵称")
+            value = clean(query.get("value") or "")
             query_parts.append(f"{label}「{value}」")
         query_text = "、".join(query_parts)
         username = clean(state.get("username") or title)
-        safe_user = html.escape(username, quote=True)
+        tooltip_parts = []
         if status == "searching":
-            text = "正在识别微信昵称/微信号并用 Sherlock 与国内平台检索公开账号…"
+            text = "正在检索抖音/快手/微博公开账号…"
+            height = 26
+            tooltip_parts.append("只使用微信昵称和微信号，不读取或发送聊天正文。")
+            if query_text:
+                tooltip_parts.append(f"本次按 {query_text} 检索。")
         elif status == "error":
-            error = html.escape(clean(state.get("error") or "未知错误")[:300], quote=True)
-            prefix = f"公开账号检索按 {query_text} 失败" if query_text else f"公开账号检索按「{safe_user}」失败"
-            text = f"{prefix}：{error}（本会话不会自动重试，可点「重新检索」）"
+            error = clean(state.get("error") or "未知错误")[:300]
+            prefix = (f"公开账号检索按 {query_text} 失败" if query_text
+                      else f"公开账号检索按「{username}」失败")
+            text = html.escape(
+                f"{prefix}：{error}（本会话不会自动重试，可点「重新检索」）",
+                quote=True)
+            height = 46
         else:
             results = state.get("results") or []
-            when = html.escape(str(state.get("at") or ""), quote=True)
-            basis = f"按 {query_text}" if query_text else f"按旧版会话显示名「{safe_user}」"
+            when = str(state.get("at") or "")
             valid = []
+            seen = set()
             for item in results:
-                if not isinstance(item, dict):
+                if not isinstance(item, dict) or not cn_lookup.is_domestic_result(item):
                     continue
                 raw_site = str(item.get("site") or "")
                 raw_url = str(item.get("url") or "")
@@ -2643,48 +2652,45 @@ class Overlay:
                     continue
                 site = clean(raw_site).strip()
                 url_text = raw_url.strip()
-                via = clean(item.get("via")).strip()
                 if not site or not url_text.lower().startswith(("http://", "https://")):
                     continue
-                valid.append((item, site, url_text, via))
-            # 国内平台置顶；组内保持原有顺序。
-            valid.sort(key=lambda entry: 0 if cn_lookup.is_domestic_result(entry[0]) else 1)
+                if url_text in seen:
+                    continue
+                seen.add(url_text)
+                name = clean(item.get("name")).strip()[:80]
+                valid.append((site, name, url_text))
             if valid:
-                lines = []
-                groups = (
-                    ("国内平台", [entry for entry in valid if cn_lookup.is_domestic_result(entry[0])]),
-                    ("海外平台", [entry for entry in valid if not cn_lookup.is_domestic_result(entry[0])]),
-                )
-                for group_label, group in groups:
-                    if not group:
-                        continue
-                    if lines:
-                        lines.append("")
-                    lines.append(f'<b style="color:{_MUTED}">{group_label}</b>')
-                    for _, site, raw_url, via in group:
-                        url = html.escape(raw_url, quote=True)
-                        via_text = f"（{html.escape(via, quote=True)}）" if via else ""
-                        lines.append(
-                            f'• {html.escape(site, quote=True)}{via_text}：'
-                            f'<a href="{url}">{url}</a>')
-                text = (f"公开账号检索 {basis}找到 {len(valid)} 个账号线索"
-                        f"（可能误报，请点开核对，可在结果框内滚动查看）：<br>" + "<br>".join(lines))
-            elif results:
-                text = (f"公开账号检索 {basis}完成：旧结果中含乱码，已隐藏；"
-                        "请点「重新检索」获取干净结果。")
+                lines = [
+                    f'<span style="color:{_MUTED}">公开账号线索 {len(valid)} 条 · '
+                    f'点击打开（可能误报）</span>'
+                ]
+                for site, name, url_text in valid:
+                    url = html.escape(url_text, quote=True)
+                    label = html.escape(name or "主页", quote=True)
+                    site_html = html.escape(site, quote=True)
+                    lines.append(
+                        f'<a href="{url}" style="color:{_GREEN}; text-decoration:none;">'
+                        f'{site_html} · {label}</a>')
+                text = "<br>".join(lines)
+                height = min(96, 10 + 18 * (len(valid) + 1))
             else:
-                text = f"公开账号检索 {basis}完成：未发现公开账号线索。"
+                text = "未发现抖音/快手/微博的公开账号线索。"
+                height = 44
+            tooltip_parts.append(
+                "仅用微信昵称和微信号查询抖音、快手、微博（不用备注）；"
+                "点链接会在浏览器打开，均可能误报。")
+            if query_text:
+                tooltip_parts.append(f"本次检索依据：{query_text}。")
+            if when:
+                tooltip_parts.append(f"检索于 {when}。")
             warnings = [clean(item) for item in (state.get("warnings") or []) if item]
             if warnings:
-                warning = html.escape("；".join(warnings)[:300], quote=True)
-                text += f'<br><span style="color:{_MUTED}">部分检索未完成：{warning}</span>'
-            if when:
-                text += f'<br><span style="color:{_MUTED}">检索于 {when} · 已检索过的会话不会自动重复，可点「重新检索」</span>'
+                tooltip_parts.append("部分检索未完成：" + "；".join(warnings)[:300])
         self.sherlockNote.setText(text)
         self.sherlockNote.setToolTip(
-            "只用微信昵称和微信号查询国内平台与海外平台（不用备注）；"
-            "结果较多时可在框内滚动查看；昵称或微信号也可能被他人使用，结果可能误报。"
-        )
+            " ".join(tooltip_parts)
+            or "只查抖音/快手/微博；点链接会在浏览器打开，均可能误报。")
+        self.sherlockNote.setFixedHeight(height)
         self.sherlockNote.show()
         scrollbar = getattr(self.sherlockNote, "verticalScrollBar", None)
         if callable(scrollbar):

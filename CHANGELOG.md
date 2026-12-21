@@ -2,6 +2,13 @@
 
 ## 未发布（2026-12-21）
 
+### 公开账号检索仅保留国内三平台并压缩结果区
+
+- 公开账号检索范围改为仅**抖音、快手、微博**三个国内平台：抖音、快手通过公开搜索索引定位主页，微博通过匿名访客资料接口并在必要时用公开搜索索引补查；只接受这三个平台的主页链接，不再检索 GitHub、Twitter、Instagram、YouTube、Reddit、TikTok、LinkedIn、Telegram、Pinterest、threads、Bluesky 及哔哩哔哩。
+- 移除 `sherlock-project` 运行时依赖和旧的 `app/sherlock_lookup.py` 模块；`app/cn_lookup.py` 直接返回三平台结果，仍只处理白名单私聊，结果可能误报。
+- 结果框改为紧凑可滚动区域（最高 96px）；旧版含海外平台/哔哩哔哩、乱码或按显示名保存的缓存会在自动检索开启时重查一次；界面、设置提示、README、ARCHITECTURE、PRIVACY、TROUBLESHOOTING、REFERENCES、NOTICE 同步更新。
+- 测试覆盖三平台解析、搜索回退、部分/全部失败、重试、缓存过滤和紧凑渲染。
+
 ### 自动回复发送修复
 
 - 修复自动回复只写入候选、不实际发送的问题：微信 4.x 的「发送」按钮对 `InvokePattern` 是空操作。`app/wechat_input.py:send_wechat_message` 改为先回读输入框，确认微信窗口处于前台、当前会话标题一致且输入框为空，写入候选并校验，再通过 UI Automation 将焦点移到当前输入框并按一次 `{Enter}`，随后确认输入框清空。
