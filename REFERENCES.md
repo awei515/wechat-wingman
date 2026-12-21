@@ -28,7 +28,7 @@
 | hicccc77/WeFlow | WeFlow 数据工具生态与本地数据管理参考；微信数据库与密钥由 WeFlow 自行管理 | https://github.com/hicccc77/WeFlow |
 | sherlock-project/sherlock | 公开账号检索运行时依赖（通过 pip 安装）；用户首次打开白名单私聊时，按 WeFlow 联系人库中的微信昵称和微信号各检索一次，范围限定为主流平台 GitHub、Twitter、Instagram、YouTube、Reddit、TikTok、LinkedIn、Telegram、Pinterest、threads、Bluesky；合并去重并标明来源，可关闭，不用于自动确认身份 | https://github.com/sherlock-project/sherlock |
 | 微博 / 哔哩哔哩公开接口 | 国内公开账号检索来源；应用按微信昵称/微信号查询公开资料与用户搜索，只接受昵称精确匹配；微博使用匿名访客 cookie，哔哩哔哩使用匿名基础 cookie，不登录账号、不保存 cookie、不读取聊天内容 | https://weibo.com/ 、 https://www.bilibili.com/ |
-| yinkaisheng/Python-UIAutomation-for-Windows | Windows UI Automation 封装（pip 包 uiautomation）；仅用于用户点击「填入」时定位微信当前会话输入框并写入候选，不发送、不切换会话 | https://github.com/yinkaisheng/Python-UIAutomation-for-Windows |
+| yinkaisheng/Python-UIAutomation-for-Windows | Windows UI Automation 封装（pip 包 uiautomation）；用于只读跟随当前会话标题、用户点击「填入」时写入当前输入框，以及用户手动开启自动回复且条件满足、微信处于前台时写入候选、聚焦输入框并发送一次回车；不切换会话、不带入其他窗口 | https://github.com/yinkaisheng/Python-UIAutomation-for-Windows |
 | laggykiller/sqlcipher3 | SQLCipher Python 绑定（pip 包 sqlcipher3-wheels）；只读打开 WeFlow 联系人库以查询微信昵称和微信号，不修改数据库 | https://github.com/laggykiller/sqlcipher3 |
 | pyca/cryptography | 本地加密库（pip 包 cryptography）；解密 WeFlow 配置中的 `lock:` 值以只读连接联系人库 | https://github.com/pyca/cryptography |
 | wttr.in | 对方所在地天气与当天高低温/降水的公开 JSON 数据服务；仅在天气感知开启时发送从对方消息/朋友圈/关键信息识别出的城市名，识别不到时才发送用户填写的备用城市，不按本机网络出口定位，也不发送聊天内容 | https://wttr.in/ |

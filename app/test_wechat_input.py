@@ -38,11 +38,13 @@ class FakePattern:
 
 
 class FakeField:
-    def __init__(self, name="", pattern=None, *, exists=True, pattern_error=False):
+    def __init__(self, name="", pattern=None, *, exists=True, pattern_error=False, focus=True):
         self.Name = name
         self.pattern = pattern
         self._exists = exists
         self._pattern_error = pattern_error
+        self.focus = focus
+        self.focus_calls = 0
 
     def Exists(self, timeout, interval):
         return self._exists
@@ -51,6 +53,14 @@ class FakeField:
         if self._pattern_error:
             raise RuntimeError("no pattern")
         return self.pattern
+
+    def SetFocus(self):
+        self.focus_calls += 1
+        return self.focus
+
+    @property
+    def HasKeyboardFocus(self):
+        return self.focus
 
 
 class FakeWindow:
@@ -71,10 +81,21 @@ class FakeAuto:
     def __init__(self, window):
         self.window = window
         self.window_args = None
+        self.send_calls = []
+        self.send_error = False
+        self.clear_on_enter = True
 
     def WindowControl(self, **kwargs):
         self.window_args = kwargs
         return self.window
+
+    def SendKeys(self, text, **kwargs):
+        self.send_calls.append((text, kwargs))
+        if self.send_error:
+            raise RuntimeError("send failed")
+        field = getattr(self.window, "field", None)
+        if self.clear_on_enter and field is not None and field.pattern is not None:
+            field.pattern._value = ""
 
 
 def make_auto(field, window_exists=True):
@@ -226,88 +247,30 @@ class OverlayFillTests(unittest.TestCase):
         self.assertIn("没有启用", statuses[0][0])
 
 
-class FakeInvokePattern:
-    def __init__(self, pattern, *, result=True, fail=False):
-        self.pattern = pattern
-        self.result = result
-        self.fail = fail
-        self.calls = []
-
-    def Invoke(self, waitTime=0.5):
-        self.calls.append(waitTime)
-        if self.fail:
-            raise RuntimeError("invoke failed")
-        if self.result:
-            self.pattern._value = ""
-        return self.result
-
-
-class FakeSendGroup:
-    def __init__(self, button=None, *, exists=True):
-        self.button = button
-        self._exists = exists
-        self.button_args = None
-
-    def Exists(self, timeout, interval):
-        return self._exists
-
-    def ButtonControl(self, **kwargs):
-        self.button_args = kwargs
-        return self.button
-
-
-class FakeSendButton:
-    def __init__(self, invoke):
-        self.invoke = invoke
-        self.IsEnabled = True
-
-    def Exists(self, timeout, interval):
-        return True
-
-    def GetInvokePattern(self):
-        return self.invoke
-
-
-class FakeSendWindow(FakeWindow):
-    def __init__(self, field, group):
-        super().__init__(field)
-        self.group = group
-        self.group_args = None
-
-    def GroupControl(self, **kwargs):
-        self.group_args = kwargs
-        return self.group
-
-
 class WechatSendTests(unittest.TestCase):
-    def make_send(self, *, title="测试会话", value="", readonly=False,
-                  group_exists=True, button_exists=True, invoke_result=True,
-                  invoke_fail=False):
+    def make_send(self, *, title="测试会话", value="", readonly=False, focus=True):
         pattern = FakePattern(value, readonly=readonly)
         self.pattern = pattern
-        field = FakeField(title, pattern)
-        self.invoke = FakeInvokePattern(pattern, result=invoke_result, fail=invoke_fail)
-        button = FakeSendButton(self.invoke)
-        self.button = button
-        group = FakeSendGroup(button if button_exists else None, exists=group_exists)
-        self.group = group
-        window = FakeSendWindow(field, group)
+        field = FakeField(title, pattern, focus=focus)
+        self.field = field
+        window = FakeWindow(field)
         self.window = window
         self.auto = FakeAuto(window)
 
     def send(self, text="晚点聊", title="测试会话"):
-        with mock.patch.object(wechat_input, "_load_uiautomation", return_value=self.auto):
+        with mock.patch.object(wechat_input, "_load_uiautomation", return_value=self.auto), \
+             mock.patch.object(wechat_input.time, "sleep"):
             return wechat_input.send_wechat_message(text, title)
 
-    def test_send_empty_matching_input_and_invoke_button(self):
+    def test_send_empty_matching_input_with_enter(self):
         self.make_send()
         ok, message = self.send()
         self.assertTrue(ok)
         self.assertIn("已自动发送", message)
         self.assertEqual(self.pattern.set_calls, ["晚点聊"])
-        self.assertEqual(self.invoke.calls, [0.3])
-        self.assertEqual(self.group.button_args, {"Name": "发送"})
-        self.assertEqual(self.window.group_args, {"ClassName": "mmui::ChatInputView"})
+        self.assertEqual(self.field.focus_calls, 1)
+        self.assertEqual(self.auto.send_calls, [("{Enter}", {"waitTime": 0.05})])
+        self.assertEqual(self.pattern.Value, "")
 
     def test_send_refuses_existing_draft_without_overwriting(self):
         self.make_send(value="还没发出去")
@@ -315,7 +278,8 @@ class WechatSendTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("已有未发送内容", message)
         self.assertEqual(self.pattern.set_calls, [])
-        self.assertEqual(self.invoke.calls, [])
+        self.assertEqual(self.field.focus_calls, 0)
+        self.assertEqual(self.auto.send_calls, [])
 
     def test_send_refuses_wrong_chat_and_readonly_input(self):
         self.make_send(title="别人")
@@ -329,25 +293,39 @@ class WechatSendTests(unittest.TestCase):
         self.assertIn("不可编辑", message)
         self.assertEqual(self.pattern.set_calls, [])
 
-    def test_send_without_button_leaves_candidate_in_input(self):
-        self.make_send(group_exists=False)
+    def test_focus_failure_does_not_send_enter(self):
+        self.make_send(focus=False)
         ok, message = self.send()
         self.assertFalse(ok)
-        self.assertIn("候选已填入输入框", message)
+        self.assertIn("键盘焦点", message)
         self.assertEqual(self.pattern.set_calls, ["晚点聊"])
-        self.assertEqual(self.invoke.calls, [])
+        self.assertEqual(self.auto.send_calls, [])
+
+    def test_background_wechat_is_not_typed_into(self):
+        self.make_send()
+        self.window.NativeWindowHandle = 123
+        with mock.patch.object(wechat_input, "_wechat_is_foreground", return_value=False):
+            ok, message = self.send()
+        self.assertFalse(ok)
+        self.assertIn("不在前台", message)
+        self.assertEqual(self.pattern.set_calls, [])
+        self.assertEqual(self.auto.send_calls, [])
 
     def test_send_failure_is_reported(self):
-        self.make_send(invoke_result=False)
-        ok, message = self.send()
-        self.assertFalse(ok)
-        self.assertIn("自动发送未成功", message)
-        self.assertEqual(self.pattern.set_calls, ["晚点聊"])
-
-        self.make_send(invoke_fail=True)
+        self.make_send()
+        self.auto.send_error = True
         ok, message = self.send()
         self.assertFalse(ok)
         self.assertIn("自动发送失败", message)
+        self.assertEqual(self.pattern.set_calls, ["晚点聊"])
+        self.assertEqual(self.auto.send_calls, [("{Enter}", {"waitTime": 0.05})])
+
+        self.make_send()
+        self.auto.clear_on_enter = False
+        ok, message = self.send()
+        self.assertFalse(ok)
+        self.assertIn("输入框仍有内容", message)
+        self.assertEqual(self.pattern.set_calls, ["晚点聊"])
 
 
 if __name__ == "__main__":
