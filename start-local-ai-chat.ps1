@@ -5,7 +5,8 @@
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 # Prefer the venv installed by install.ps1 under LOCALAPPDATA; a project .venv
-# remains a supported fallback. The app never sends synthetic input to WeChat.
+# remains a supported fallback. The app only writes input and sends Enter when
+# the user enables per-chat auto-reply and WeChat is already in the foreground.
 $venvCandidates = @()
 if ($env:WECHAT_WINGMAN_VENV) { $venvCandidates += $env:WECHAT_WINGMAN_VENV }
 if ($env:LOCALAPPDATA) { $venvCandidates += (Join-Path $env:LOCALAPPDATA 'WeChatWingman\venv') }
