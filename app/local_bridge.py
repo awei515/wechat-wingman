@@ -15,8 +15,9 @@ from urllib.parse import urlparse
 CLIENT_HEADER = "X-Wingman-Client"
 CLIENT_VALUE = "douyin-extension"
 MAX_BODY_BYTES = 512 * 1024
-MAX_MESSAGES = 60
+MAX_MESSAGES = 120
 MAX_MESSAGE_CHARS = 2000
+MAX_CONTACT_CHARS = 80
 
 
 class BridgeServer(ThreadingHTTPServer):
@@ -101,12 +102,13 @@ class BridgeHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "error": "invalid_mode"})
                 return
             messages = _clean_messages(payload, allow_empty=(mode == "opener"))
+            contact = _clean_contact(payload)
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
             self._send_json(400, {"ok": False, "error": "invalid_messages"})
             return
         try:
             with self.server.draft_lock:
-                result = self.server.draft_callback(messages, mode=mode)
+                result = self.server.draft_callback(messages, mode=mode, contact=contact)
         except Exception:
             self._send_json(500, {"ok": False, "error": "draft_failed"})
             return
@@ -144,6 +146,17 @@ def _clean_messages(payload, allow_empty=False):
     if not cleaned and not allow_empty:
         raise ValueError("messages required")
     return cleaned
+
+
+def _clean_contact(payload):
+    contact = payload.get("contact", "")
+    if contact is None:
+        return ""
+    if not isinstance(contact, str):
+        raise ValueError("invalid contact")
+    contact = contact.replace("\u200b", "").replace("\u200c", "")
+    contact = contact.replace("\u200d", "").replace("\ufeff", "")
+    return " ".join(contact.split())[:MAX_CONTACT_CHARS]
 
 
 def start_bridge(draft_callback, host="127.0.0.1", port=18765):

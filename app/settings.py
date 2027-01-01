@@ -10,6 +10,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import re
 import sys  # 只为下面这一处：打包后 __file__ 指向临时解包目录，config.json 得放在 exe 旁边才存得住
 
 from core.diagnostics import LOG_LEVELS
@@ -28,6 +29,13 @@ _DEFAULT_JUDGE_MODE = "jev_fallback"
 _JUDGE_MODES = ("jev_fallback", "jev_only", "llm_only")
 _AUTO_REPLY_SEND_KEYS = ("enter", "ctrl_enter")
 WECHAT_IGNORED_CHATS = ("公众号", "订阅号", "服务号")
+_SHARED_MEMORY_APPS = {"wechat": "douyin", "douyin": "wechat"}
+
+
+def _peer_memory_app(app_key: str | None) -> str | None:
+    """微信与抖音共用同一个联系人备注时，跨软件读取/同步记忆。"""
+    key = (app_key or "wechat").strip().lower()
+    return _SHARED_MEMORY_APPS.get(key)
 
 
 def _read(name: str, default=None):
@@ -71,6 +79,10 @@ def relationship_for(title: str, app_key: str | None = None) -> str:
     name = normalize_chat_title(title or "")
     if name:
         override = relationships(app_key).get(name, "")
+        if not override:
+            peer = _peer_memory_app(app_key)
+            if peer:
+                override = relationships(peer).get(name, "")
         if override:
             return override
     return relationship()
@@ -99,6 +111,14 @@ def set_relationship(title: str, text: str, app_key: str | None = None) -> None:
             all_configs.pop(existing, None)
     for chat_title, relationship_value in configs.items():
         all_configs[_auto_reply_key(chat_title, app_key)] = relationship_value
+    peer = _peer_memory_app(app_key)
+    if peer:
+        peer_key = _auto_reply_key(name, peer)
+        if value:
+            all_configs[peer_key] = value
+        else:
+            all_configs.pop(peer_key, None)
+        all_configs.pop(name, None)
     save(relationships_value=all_configs)
 
 _DEFAULT_TARGET_RELATIONSHIP = "先自然了解，不急着推进；尊重对方节奏和边界"
@@ -132,6 +152,10 @@ def target_relationship_for(title: str, app_key: str | None = None) -> str:
     name = normalize_chat_title(title or "")
     if name:
         override = target_relationships(app_key).get(name, "")
+        if not override:
+            peer = _peer_memory_app(app_key)
+            if peer:
+                override = target_relationships(peer).get(name, "")
         if override:
             return override
     return _DEFAULT_TARGET_RELATIONSHIP
@@ -159,11 +183,62 @@ def set_target_relationship(title: str, text: str, app_key: str | None = None) -
             all_configs.pop(existing, None)
     for chat_title, goal in configs.items():
         all_configs[_auto_reply_key(chat_title, app_key)] = goal
+    peer = _peer_memory_app(app_key)
+    if peer:
+        peer_key = _auto_reply_key(name, peer)
+        if value:
+            all_configs[peer_key] = value
+        else:
+            all_configs.pop(peer_key, None)
+        all_configs.pop(name, None)
     save(target_relationships_value=all_configs)
 
 def _key_info_store() -> dict:
     value = _read("key_info", {})
     return dict(value) if isinstance(value, dict) else {}
+
+def _key_info_entry(configs: dict, name: str, app_key: str) -> dict:
+    value = configs.get(_auto_reply_key(name, app_key))
+    if value is None and app_key == "wechat":
+        value = configs.get(name)
+    if not isinstance(value, dict):
+        # 兼容旧数据：昵称里可能带不可见字符，规范化后按会话名再找一次。
+        wanted = normalize_chat_title(name)
+        value = {}
+        for stored_key, stored_value in configs.items():
+            if not isinstance(stored_key, str) or not isinstance(stored_value, dict):
+                continue
+            raw_app, sep, raw_title = stored_key.partition(":")
+            if sep:
+                if raw_app.strip().lower() != app_key:
+                    continue
+                title = raw_title
+            else:
+                if app_key != "wechat":
+                    continue
+                title = stored_key
+            if normalize_chat_title(title) == wanted:
+                value = stored_value
+                break
+    if not isinstance(value, dict):
+        value = {}
+    return {field: str(value.get(field) or "").strip() for field in ("age", "birthday", "notes")}
+
+def _merge_key_info_entries(primary: dict, secondary: dict) -> dict:
+    """以当前软件为主，缺失字段与备注从另一个软件补齐，不覆盖用户填写的内容。"""
+    result = {
+        "age": primary.get("age") or secondary.get("age") or "",
+        "birthday": primary.get("birthday") or secondary.get("birthday") or "",
+        "notes": primary.get("notes") or "",
+    }
+    extra = secondary.get("notes") or ""
+    if extra and extra != result["notes"]:
+        for part in re.split(r"[；;]", extra):
+            part = part.strip()
+            if part and part not in result["notes"]:
+                result["notes"] = ((result["notes"] + "；") if result["notes"] else "") + part
+    result["notes"] = result["notes"][:300]
+    return result
 
 def key_info_for(title: str, app_key: str | None = None) -> dict:
     """用户记得的对方关键信息（年龄 / 生日 / 备注）；只对本机当前用户可见。"""
@@ -172,12 +247,11 @@ def key_info_for(title: str, app_key: str | None = None) -> dict:
         return {"age": "", "birthday": "", "notes": ""}
     app_key = (app_key or "wechat").strip().lower()
     configs = _key_info_store()
-    value = configs.get(_auto_reply_key(name, app_key))
-    if value is None and app_key == "wechat":
-        value = configs.get(name)
-    if not isinstance(value, dict):
-        value = {}
-    return {field: str(value.get(field) or "").strip() for field in ("age", "birthday", "notes")}
+    primary = _key_info_entry(configs, name, app_key)
+    peer = _peer_memory_app(app_key)
+    if peer:
+        return _merge_key_info_entries(primary, _key_info_entry(configs, name, peer))
+    return primary
 
 def set_key_info(title: str, age: str = "", birthday: str = "", notes: str = "",
                  app_key: str | None = None) -> None:
@@ -191,10 +265,15 @@ def set_key_info(title: str, age: str = "", birthday: str = "", notes: str = "",
     configs.pop(name, None)
     value = {"age": str(age or "").strip(), "birthday": str(birthday or "").strip(),
              "notes": str(notes or "").strip()}
+    keys = [_auto_reply_key(name, app_key)]
+    peer = _peer_memory_app(app_key)
+    if peer:
+        keys.append(_auto_reply_key(name, peer))
+    for key in keys:
+        configs.pop(key, None)
     if any(value.values()):
-        configs[_auto_reply_key(name, app_key)] = value
-    else:
-        configs.pop(_auto_reply_key(name, app_key), None)
+        for key in keys:
+            configs[key] = dict(value)
     save(key_info_value=configs)
 
 def key_info_gaps(title: str, app_key: str | None = None) -> list[str]:
@@ -366,7 +445,10 @@ def message_db_path() -> str:
     return os.path.join(_ROOT, "messages.sqlite3")
 
 def normalize_chat_title(title: str) -> str:
-    return " ".join(title.split())
+    text = str(title or "")
+    for char in ("\u200b", "\u200c", "\u200d", "\ufeff"):
+        text = text.replace(char, "")
+    return " ".join(text.split())
 
 def ignored_chats(app_key: str | None = None) -> list[str]:
     configs = _read("ignored_chats", {})

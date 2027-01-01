@@ -79,19 +79,20 @@ def on_logging_settings_changed():
                       level=settings.logging_level(), control=logging_control)
 
 
-def record_key_info(title, messages):
+def record_key_info(title, messages, app_key="wechat"):
     """从完整历史里保守地摘录对方关键信息；只补空字段，不覆盖用户填写的内容。"""
     try:
         extracted = extract_key_info(messages)
         if not any(extracted.values()):
             return
-        current = settings.key_info_for(title, "wechat")
+        current = settings.key_info_for(title, app_key)
         merged = merge_key_info(current, extracted)
         if merged != current:
             settings.set_key_info(title, age=merged["age"], birthday=merged["birthday"],
-                                  notes=merged["notes"], app_key="wechat")
+                                  notes=merged["notes"], app_key=app_key)
             log_event("key_info.updated", chat=title, has_age=bool(merged["age"]),
-                      has_birthday=bool(merged["birthday"]), has_notes=bool(merged["notes"]))
+                      has_birthday=bool(merged["birthday"]), has_notes=bool(merged["notes"]),
+                      app=app_key)
     except Exception:
         log_event("key_info.extract_failed", level="warning", chat=title, exc_info=True)
 
@@ -184,9 +185,9 @@ def target_of(title):
     return chat["senders"][0] if chat["senders"] else None
 
 
-def key_info_text(title):
+def key_info_text(title, app_key="wechat"):
     """用户为这个会话记住的关键信息 + 还不知道、可以追问的项。"""
-    info = settings.key_info_for(title, "wechat")
+    info = settings.key_info_for(title, app_key)
     parts = []
     if info["age"]:
         parts.append("年龄：" + info["age"])
@@ -198,7 +199,7 @@ def key_info_text(title):
         text = "对方关键信息（用户提供，仅作背景，不要编造）：" + "；".join(parts)
     else:
         text = "对方关键信息：尚未记录，不要猜测。"
-    gaps = settings.key_info_gaps(title, "wechat")
+    gaps = settings.key_info_gaps(title, app_key)
     if gaps:
         text += "。还不知道：" + "、".join(gaps) + "（不要猜测或编造）。"
     return text
@@ -477,16 +478,31 @@ def check_update_bg():
         update_result.put(r)
 
 
-def douyin_draft(messages, mode="reply"):
+def douyin_draft(messages, mode="reply", contact=""):
     """Generate reply or proactive-opener candidates for the browser extension.
 
-    The extension only sends the visible conversation text; it never supplies
-    relationship notes, credentials, or files. Requests are loopback-only.
+    The extension sends the visible conversation text and the current chat's
+    remark/contact name; it never supplies credentials or files. Requests are
+    loopback-only. A non-empty contact name shares the local profile (key info,
+    relationship stage, target relationship) with WeChat when both use the
+    same normalized remark.
     """
     if mode not in ("reply", "opener"):
         raise ValueError("unsupported mode")
+    contact = settings.normalize_chat_title(contact or "")
     try:
-        relationship = "尚未设定关系阶段；这是抖音私信会话，请先了解对方。"
+        internal_messages = [(sender, None, text) for sender, text in messages]
+        if contact and internal_messages:
+            # 与微信一样保守摘录对方自述的信息，写入同一个备注身份的共享档案。
+            record_key_info(contact, internal_messages, app_key="douyin")
+        if contact:
+            relationship = settings.relationship_for(contact, "douyin")
+            target_relationship = settings.target_relationship_for(contact, "douyin")
+            signals = key_info_text(contact, "douyin")
+        else:
+            relationship = "尚未设定关系阶段；这是抖音私信会话，请先了解对方。"
+            target_relationship = ""
+            signals = ""
         if mode == "opener":
             candidates = draft_openers(
                 list(messages),
@@ -498,13 +514,14 @@ def douyin_draft(messages, mode="reply"):
                 keep=max(20, settings.context()),
                 style=settings.style(),
                 thinking=settings.thinking(),
-                signals="",
-                target_relationship="",
+                signals=signals,
+                target_relationship=target_relationship,
                 weather="",
                 emoji=settings.emoji_enabled(),
             )
             log_event("douyin.opener.completed",
-                      candidate_count=len(candidates), message_count=len(messages))
+                      candidate_count=len(candidates), message_count=len(messages),
+                      shared_contact=bool(contact))
             return {
                 "candidates": candidates,
                 "best_index": 0,
@@ -532,15 +549,16 @@ def douyin_draft(messages, mode="reply"):
             llm_judge_model=judge["model"] or None,
             llm_judge_base_url=judge["base_url"] or None,
             llm_judge_api_key=judge["api_key"],
-            signals="",
-            target_relationship="",
+            signals=signals,
+            target_relationship=target_relationship,
             weather="",
             emoji=settings.emoji_enabled(),
         )
         log_event("douyin.draft.completed",
                   candidate_count=len(result.get("candidates") or []),
                   ranking_valid=result.get("ranking_valid"),
-                  reply_required=result.get("reply_required", True))
+                  reply_required=result.get("reply_required", True),
+                  shared_contact=bool(contact))
         return {
             "candidates": result.get("candidates") or [],
             "best_index": result.get("best_index", 0),

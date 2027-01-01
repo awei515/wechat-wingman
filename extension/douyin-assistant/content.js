@@ -4,11 +4,18 @@
   const HOST_ID = "wingman-douyin-extension-host";
   const CHAT_PAGE = /^\/chat(?:\/|$)/;
   const SLEEP_MS = 1500;
+  const MAX_HISTORY_MESSAGES = 120;
+  const MAX_HISTORY_STEPS = 30;
+  const HISTORY_WAIT_MS = 450;
 
   let host = null;
   let root = null;
   let messages = [];
   let messagesSignature = "";
+  let contact = "";
+  let history = [];
+  let historyContact = "";
+  let historyLoaded = false;
   let busy = false;
   let collapsed = false;
   let wasOnChat = false;
@@ -17,7 +24,7 @@
     return CHAT_PAGE.test(location.pathname);
   }
 
-  function readMessages() {
+  function readAllMessages() {
     const found = Array.from(document.querySelectorAll('[data-e2e="msg-item-content"]'));
     if (!found.length) return [];
     const list = document.querySelector('[class*="MessageList"]');
@@ -41,7 +48,65 @@
       rows.push({ from: isMe ? "me" : "her", text: text, top: rect.top });
     }
     rows.sort((a, b) => a.top - b.top);
-    return rows.slice(-40).map((item) => ({ from: item.from, text: item.text }));
+    return rows.map((item) => ({ from: item.from, text: item.text }));
+  }
+
+  function readMessages() {
+    return readAllMessages().slice(-40);
+  }
+
+  function cleanText(value) {
+    return String(value || "")
+      .replace(/[\u200b-\u200d\ufeff]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function plausibleContact(value) {
+    const name = cleanText(value);
+    if (!name || name.length > 40) return false;
+    if (/^(?:抖音|消息|私信|聊天|抖音私信|抖音网页版|抖音聊天)$/.test(name)) return false;
+    if (name.startsWith("抖音") && /(?:记录美好生活|聊天|消息|网页版)/.test(name)) return false;
+    return true;
+  }
+
+  function readContactName() {
+    let title = cleanText(document.title)
+      .replace(/\s*[-|–—]\s*(?:抖音|Douyin).*$/i, "")
+      .trim();
+    if (plausibleContact(title)) return title;
+    const selectors = [
+      '[data-e2e="chat-title"]',
+      '[data-e2e="chat-header-title"]',
+      '[data-e2e="chat-header-name"]',
+      '[data-e2e="chat-header"] [data-e2e="user-name"]',
+      '[data-e2e="chat-header"] [class*="name"]',
+      '[class*="ChatHeader"] [class*="name"]',
+      '[class*="chatHeader"] [class*="name"]',
+      '[class*="ChatHeader"] [class*="title"]',
+      '[class*="chatHeader"] [class*="title"]',
+      '[class*="conversationHeader"] [class*="name"]',
+      '[class*="ConversationHeader"] [class*="name"]'
+    ];
+    for (const selector of selectors) {
+      for (const el of Array.from(document.querySelectorAll(selector))) {
+        if (!(el instanceof HTMLElement)) continue;
+        if (!el.getClientRects().length) continue;
+        const name = cleanText(el.innerText || el.textContent);
+        if (plausibleContact(name)) return name;
+      }
+    }
+    return "";
+  }
+
+  function syncContact() {
+    const detected = readContactName();
+    if (!detected || detected === contact) return contact;
+    contact = detected;
+    history = [];
+    historyContact = "";
+    historyLoaded = false;
+    return contact;
   }
 
   function role(name) {
@@ -67,7 +132,7 @@
     if (!messages.length) {
       const empty = document.createElement("div");
       empty.className = "empty";
-      empty.textContent = "还没有读到当前会话消息。可以点“主动开场”生成开场白；回复需先打开有消息的会话。";
+      empty.textContent = "还没有读到当前会话消息。可以点“翻历史”加载旧消息，或点“主动开场”生成开场白。";
       box.appendChild(empty);
       return;
     }
@@ -86,22 +151,177 @@
     if (stick) box.scrollTop = box.scrollHeight;
   }
 
+  function updatePeerNote() {
+    const node = role("peer");
+    if (!node) return;
+    const parts = [];
+    if (contact) parts.push(`联系人：${contact}（同名共享微信记忆）`);
+    else parts.push("未识别到联系人备注：不会共享微信记忆");
+    if (historyLoaded && historyContact === contact) parts.push(`已缓存历史 ${history.length} 条`);
+    node.textContent = parts.join(" · ");
+  }
+
   function refreshMessages() {
+    syncContact();
     const found = readMessages();
     const signature = JSON.stringify(found);
-    if (signature === messagesSignature) return messages;
-    const box = role("messages");
-    const stick = nearBottom(box);
-    messagesSignature = signature;
-    messages = found;
-    renderMessages(stick);
+    if (signature !== messagesSignature) {
+      const box = role("messages");
+      const stick = nearBottom(box);
+      messagesSignature = signature;
+      messages = found;
+      renderMessages(stick);
+    }
+    if (historyLoaded && historyContact === contact) {
+      // 旧历史已经翻完，但新消息仍在可见区；合并后再生成，避免把最新几条漏掉。
+      history = mergeNewer(history, found).slice(-MAX_HISTORY_MESSAGES);
+    }
+    updatePeerNote();
     return messages;
+  }
+
+  function sameRow(a, b) {
+    return Boolean(a && b && a.from === b.from && a.text === b.text);
+  }
+
+  function mergeOlder(fresh, collected) {
+    if (!fresh.length) return collected;
+    if (!collected.length) return fresh.slice(-MAX_HISTORY_MESSAGES);
+    const max = Math.min(fresh.length, collected.length);
+    for (let overlap = max; overlap >= 1; overlap--) {
+      let match = true;
+      for (let i = 0; i < overlap; i++) {
+        if (!sameRow(fresh[fresh.length - overlap + i], collected[i])) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        return fresh.slice(0, fresh.length - overlap).concat(collected).slice(-MAX_HISTORY_MESSAGES);
+      }
+    }
+    return collected;
+  }
+
+  function mergeNewer(older, current) {
+    if (!older.length) return current.slice(-MAX_HISTORY_MESSAGES);
+    if (!current.length) return older.slice(-MAX_HISTORY_MESSAGES);
+    const max = Math.min(older.length, current.length);
+    for (let overlap = max; overlap >= 1; overlap--) {
+      let match = true;
+      for (let i = 0; i < overlap; i++) {
+        if (!sameRow(older[older.length - overlap + i], current[i])) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        return older.slice(0, older.length - overlap).concat(current).slice(-MAX_HISTORY_MESSAGES);
+      }
+    }
+    return current.slice(-MAX_HISTORY_MESSAGES);
+  }
+
+  function findScrollContainer() {
+    const nodes = [];
+    const add = (node) => {
+      if (node instanceof HTMLElement && !nodes.includes(node)) nodes.push(node);
+    };
+    let el = document.querySelector('[class*="MessageList"]');
+    for (let i = 0; el && el !== document.body && i < 10; i++, el = el.parentElement) add(el);
+    el = document.querySelector('[data-e2e="msg-item-content"]');
+    for (let i = 0; el && el !== document.body && i < 14; i++, el = el.parentElement) add(el);
+    for (const node of nodes) {
+      const style = window.getComputedStyle(node);
+      if (!/(auto|scroll)/.test(style.overflowY || "")) continue;
+      if (node.scrollHeight <= node.clientHeight + 20) continue;
+      if (!node.querySelector('[data-e2e="msg-item-content"]')) continue;
+      return node;
+    }
+    return null;
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  async function loadHistory() {
+    const startingContact = contact;
+    let collected = readAllMessages().slice(-MAX_HISTORY_MESSAGES);
+    const container = findScrollContainer();
+    if (!container) {
+      history = collected;
+      historyContact = startingContact;
+      historyLoaded = true;
+      updatePeerNote();
+      return history;
+    }
+    const originalTop = container.scrollTop;
+    const originalHeight = container.scrollHeight;
+    let stableAtTop = 0;
+    for (let step = 0; step < MAX_HISTORY_STEPS && collected.length < MAX_HISTORY_MESSAGES; step++) {
+      const before = collected.length;
+      const beforeTop = container.scrollTop;
+      container.scrollTop = Math.max(0, beforeTop - Math.max(container.clientHeight * 0.85, 320));
+      container.dispatchEvent(new Event("scroll", { bubbles: true }));
+      await sleep(HISTORY_WAIT_MS);
+      const detected = readContactName();
+      if (detected && detected !== startingContact) {
+        // 用户在翻历史途中切换了会话，放弃这批旧数据。
+        contact = detected;
+        history = [];
+        historyContact = "";
+        historyLoaded = false;
+        updatePeerNote();
+        return history;
+      }
+      const fresh = readAllMessages();
+      if (fresh.length) collected = mergeOlder(fresh, collected);
+      setStatus(`正在向上翻历史：已读 ${collected.length} 条…`, "info");
+      if (container.scrollTop <= 1 && collected.length === before) {
+        stableAtTop += 1;
+        if (stableAtTop >= 2) break;
+        await sleep(HISTORY_WAIT_MS);
+      } else if (container.scrollTop > 1 || collected.length > before) {
+        stableAtTop = 0;
+      }
+    }
+    const delta = container.scrollHeight - originalHeight;
+    container.scrollTop = Math.max(0, originalTop + delta);
+    container.dispatchEvent(new Event("scroll", { bubbles: true }));
+    await sleep(150);
+    const visible = readAllMessages();
+    if (visible.length) collected = mergeNewer(collected, visible);
+    history = collected.slice(-MAX_HISTORY_MESSAGES);
+    historyContact = contact;
+    historyLoaded = true;
+    updatePeerNote();
+    return history;
+  }
+
+  async function loadHistoryManual() {
+    if (busy) return;
+    refreshMessages();
+    setBusy(true);
+    try {
+      setStatus("正在向上翻历史消息…", "info");
+      const rows = await loadHistory();
+      if (historyLoaded && historyContact === contact) {
+        setStatus(`已翻历史，当前累计 ${rows.length} 条（最多保留 ${MAX_HISTORY_MESSAGES} 条）。`, "ok");
+      }
+    } catch (error) {
+      setStatus("翻历史失败，请稍后重试。", "err");
+    } finally {
+      setBusy(false);
+    }
   }
 
   function setBusy(value) {
     busy = value;
     if (!root) return;
-    root.querySelectorAll('[data-act="draft"], [data-act="opener"], [data-act="refresh"]').forEach((button) => {
+    root.querySelectorAll(
+      '[data-act="draft"], [data-act="opener"], [data-act="refresh"], [data-act="history"]'
+    ).forEach((button) => {
       button.disabled = value;
     });
   }
@@ -154,11 +374,27 @@
       return;
     }
     setBusy(true);
-    setStatus(isOpener ? "正在生成主动开场建议…" : "正在调用本机微信小助手生成候选…", "info");
     try {
+      const currentContact = syncContact();
+      if (!currentContact || !historyLoaded || historyContact !== currentContact) {
+        setStatus("正在自动向上翻历史消息…", "info");
+        await loadHistory();
+      }
+      if (contact !== currentContact) {
+        setStatus("检测到私信会话已切换，请重新点击生成。", "warn");
+        return;
+      }
+      const cached = historyLoaded && historyContact === contact ? history : messages;
+      const outgoing = (cached.length ? cached : messages).slice(-MAX_HISTORY_MESSAGES);
+      if (!isOpener && !outgoing.length) {
+        setStatus("没有读到当前会话消息，请先打开一个私信会话。", "warn");
+        return;
+      }
+      setStatus(isOpener ? "正在生成主动开场建议…" : "正在调用本机微信小助手生成候选…", "info");
       const response = await sendMessage({
         type: isOpener ? "wingman.opener" : "wingman.draft",
-        messages: messages.slice(-40)
+        messages: outgoing,
+        contact: currentContact
       });
       if (!response || !response.ok) {
         throw new Error((response && response.error) || "生成失败");
@@ -283,8 +519,10 @@
     root.querySelector('[data-act="expand"]').addEventListener("click", () => setCollapsed(false));
     root.querySelector('[data-act="refresh"]').addEventListener("click", () => {
       refreshMessages();
-      setStatus(`已刷新，当前读到 ${messages.length} 条消息。`, "info");
+      const total = historyLoaded && historyContact === contact ? history.length : messages.length;
+      setStatus(`已刷新，当前可见 ${messages.length} 条，已缓存 ${total} 条。`, "info");
     });
+    root.querySelector('[data-act="history"]').addEventListener("click", loadHistoryManual);
     root.querySelector('[data-act="draft"]').addEventListener("click", () => generate("reply"));
     root.querySelector('[data-act="opener"]').addEventListener("click", () => generate("opener"));
     root.querySelector('[data-act="fill"]').addEventListener("click", fillReply);
@@ -441,10 +679,12 @@
           <button data-act="collapse" title="收起">—</button>
         </div>
         <div class="body">
-          <div class="hint">读取当前私信会话，调用本机小助手生成回复候选或主动开场。填入后由你自行按回车发送；不会自动发送或切换会话。</div>
+          <div class="hint">读取当前私信会话；生成时会自动向上翻历史消息（最多保留 120 条），并按相同备注共享微信/抖音的记忆。填入后由你自行按回车发送；不会自动发送或切换会话。</div>
+          <div class="hint" data-role="peer"></div>
           <div class="messages" data-role="messages"></div>
           <div class="row">
-            <button data-act="refresh">刷新消息</button>
+            <button data-act="refresh">刷新</button>
+            <button data-act="history">翻历史</button>
             <button data-act="opener">主动开场</button>
             <button data-act="draft" class="primary">生成候选</button>
           </div>
@@ -455,7 +695,7 @@
             <button data-act="fill" class="primary">填入输入框</button>
             <button data-act="copy">复制</button>
           </div>
-          <div class="foot">候选由本机微信小助手生成。插件只读取当前页面上的对话，不读取其他会话。</div>
+          <div class="foot">候选由本机微信小助手生成。插件只读取当前页面上的对话；翻历史只会滚动当前会话的消息区，不会切换会话。</div>
         </div>
       </div>
       <div class="bubble" hidden><button data-act="expand" title="展开抖音私信助手">助手</button></div>

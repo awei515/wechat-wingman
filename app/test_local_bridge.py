@@ -13,11 +13,13 @@ class LocalBridgeTests(unittest.TestCase):
     def setUp(self):
         self.received = None
         self.mode = None
+        self.contact = None
         self.fail_callback = False
 
-        def callback(messages, mode="reply"):
+        def callback(messages, mode="reply", contact=""):
             self.received = messages
             self.mode = mode
+            self.contact = contact
             if self.fail_callback:
                 raise RuntimeError("boom")
             return {
@@ -51,13 +53,15 @@ class LocalBridgeTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def post_messages(self, messages, headers=None, mode=None):
+    def post_messages(self, messages, headers=None, mode=None, contact=None):
         request_headers = {"X-Wingman-Client": "douyin-extension"}
         if headers:
             request_headers.update(headers)
         payload = {"messages": messages}
         if mode is not None:
             payload["mode"] = mode
+        if contact is not None:
+            payload["contact"] = contact
         return self.request("POST", "/api/douyin/draft", payload, request_headers)
 
     def test_health(self):
@@ -103,6 +107,21 @@ class LocalBridgeTests(unittest.TestCase):
         self.assertNotIn("private_extra", payload)
         self.assertEqual(self.received, [("her", "在吗"), ("me", "在")])
         self.assertEqual(self.mode, "reply")
+        self.assertEqual(self.contact, "")
+
+    def test_contact_remark_is_passed_and_normalized(self):
+        status, payload, _ = self.post_messages(
+            [{"from": "her", "text": "在吗"}], contact="  管子\u200b晗  ")
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(self.contact, "管子晗")
+
+    def test_rejects_invalid_contact(self):
+        status, payload, _ = self.post_messages(
+            [{"from": "her", "text": "在吗"}], contact=123)
+        self.assertEqual(status, 400)
+        self.assertEqual(payload, {"ok": False, "error": "invalid_messages"})
+        self.assertIsNone(self.received)
 
     def test_opener_mode_allows_empty_history_and_passes_mode(self):
         status, payload, _ = self.post_messages([], mode="opener")
@@ -128,7 +147,7 @@ class LocalBridgeTests(unittest.TestCase):
         self.assertEqual(status, 400)
 
     def test_keeps_only_latest_messages_and_truncates_long_text(self):
-        messages = [{"from": "her", "text": str(i)} for i in range(61)]
+        messages = [{"from": "her", "text": str(i)} for i in range(local_bridge.MAX_MESSAGES + 1)]
         messages[-1]["text"] = "x" * 2500
         status, payload, _ = self.post_messages(messages)
         self.assertEqual(status, 200)

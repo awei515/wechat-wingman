@@ -98,6 +98,58 @@ class PeerMemorySettingsTests(unittest.TestCase):
         self.assertEqual(info["notes"], "喜欢猫")
         self.assertEqual(gaps, ["生日"])
 
+    def test_key_info_is_shared_between_wechat_and_douyin(self):
+        config = {}
+
+        def fake_read(name, default=None):
+            return config.get(name, default)
+
+        def fake_save(**kwargs):
+            config["key_info"] = kwargs["key_info_value"]
+
+        with patch.object(settings, "_read", side_effect=fake_read), \
+                patch.object(settings, "save", side_effect=fake_save):
+            settings.set_key_info("管子晗", "24", "", "喜欢猫", "wechat")
+            self.assertEqual(config["key_info"], {
+                "wechat:管子晗": {"age": "24", "birthday": "", "notes": "喜欢猫"},
+                "douyin:管子晗": {"age": "24", "birthday": "", "notes": "喜欢猫"},
+            })
+            info = settings.key_info_for("管子晗", "douyin")
+            self.assertEqual(info, {"age": "24", "birthday": "", "notes": "喜欢猫"})
+            settings.set_key_info("管子晗", "", "", "", "douyin")
+            self.assertEqual(config["key_info"], {})
+
+    def test_key_info_merge_reads_missing_fields_and_notes_from_peer(self):
+        config = {
+            "key_info": {
+                "wechat:管子晗": {"age": "24", "birthday": "", "notes": "喜欢猫"},
+                "douyin:管子晗": {"age": "", "birthday": "5月20日", "notes": "杭州"},
+            }
+        }
+        with patch.object(settings, "_read",
+                          side_effect=lambda name, default=None: config.get(name, default)):
+            info = settings.key_info_for("管子晗", "douyin")
+        self.assertEqual(info["age"], "24")
+        self.assertEqual(info["birthday"], "5月20日")
+        self.assertIn("喜欢猫", info["notes"])
+        self.assertIn("杭州", info["notes"])
+
+    def test_normalize_chat_title_removes_invisible_whitespace(self):
+        self.assertEqual(settings.normalize_chat_title("  管子\u200b晗 \u3000"), "管子晗")
+
+    def test_key_info_reads_legacy_key_with_invisible_characters(self):
+        config = {
+            "key_info": {
+                "wechat:管子\u200b晗": {"age": "24", "birthday": "", "notes": "喜欢猫"},
+            }
+        }
+        with patch.object(settings, "_read",
+                          side_effect=lambda name, default=None: config.get(name, default)):
+            info = settings.key_info_for("管子晗", "douyin")
+            wechat_info = settings.key_info_for("管子晗", "wechat")
+        self.assertEqual(wechat_info["age"], "24")
+        self.assertEqual(info, wechat_info)
+
 
 class WeFlowPagingTests(unittest.TestCase):
     def test_fetch_all_chat_uses_offset_until_last_page(self):
