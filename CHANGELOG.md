@@ -1,13 +1,19 @@
 # 更新记录
 
-## 未发布（2026-12-21）
+## 未发布（2027-01-01）
 
-### 公开账号检索仅保留国内三平台并压缩结果区
+### 取消公开账号检索
+
+- 按用户要求移除公开账号检索功能：删除 `app/cn_lookup.py`、`app/wechat_contacts.py` 及对应测试；移除 `main.py` 检索线程/队列/缓存与 `on_chat_opened`/`retry_sherlock`；移除 `overlay.py` 结果框、设置开关和「重新检索」入口。
+- 移除 `config.json` 的 `sherlock_auto` 与 `sherlock_lookups` 读写，并清理本机配置中的旧键；`requirements.txt` 删除 `sqlcipher3-wheels`、`cryptography` 等仅用于联系人检索的依赖；README、ARCHITECTURE、PRIVACY、TROUBLESHOOTING、REFERENCES、NOTICE 同步移除相关说明。
+
+### 公开账号检索仅保留国内三平台并压缩结果区（已取消）
 
 - 公开账号检索范围改为仅**抖音、快手、微博**三个国内平台：抖音、快手通过公开搜索索引定位主页，微博通过匿名访客资料接口并在必要时用公开搜索索引补查；只接受这三个平台的主页链接，不再检索 GitHub、Twitter、Instagram、YouTube、Reddit、TikTok、LinkedIn、Telegram、Pinterest、threads、Bluesky 及哔哩哔哩。
 - 移除 `sherlock-project` 运行时依赖和旧的 `app/sherlock_lookup.py` 模块；`app/cn_lookup.py` 直接返回三平台结果，仍只处理白名单私聊，结果可能误报。
 - 结果框改为紧凑可滚动区域（最高 96px）；旧版含海外平台/哔哩哔哩、乱码或按显示名保存的缓存会在自动检索开启时重查一次；界面、设置提示、README、ARCHITECTURE、PRIVACY、TROUBLESHOOTING、REFERENCES、NOTICE 同步更新。
 - 测试覆盖三平台解析、搜索回退、部分/全部失败、重试、缓存过滤和紧凑渲染。
+
 
 ### 自动回复发送修复
 

@@ -150,7 +150,6 @@ class AutoAnalyzeTests(unittest.TestCase):
         self._chat_data()
         with mock.patch.object(main, "drain_reader"), \
                 mock.patch.object(main, "drain_current_chat"), \
-                mock.patch.object(main, "drain_sherlock"), \
                 mock.patch.object(main, "drain"):
             main.tick()
         self.assertEqual(len(self.started), 1)

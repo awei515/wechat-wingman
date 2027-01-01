@@ -202,11 +202,6 @@ def key_info_gaps(title: str, app_key: str | None = None) -> list[str]:
     info = key_info_for(title, app_key)
     return [label for field, label in (("age", "年龄"), ("birthday", "生日")) if not info[field]]
 
-def sherlock_auto() -> bool:
-    """打开会话时是否自动做一次公开账号检索（仅抖音/快手/微博）；默认开启。"""
-    return bool(_read("sherlock_auto", True))
-
-
 def weather_enabled() -> bool:
     """生成建议时是否参考对方所在地天气；默认开启。"""
     return bool(_read("weather_enabled", True))
@@ -215,40 +210,6 @@ def weather_enabled() -> bool:
 def weather_city() -> str:
     """备用天气城市；对方消息/朋友圈无法识别城市时使用；空字符串表示不查询。"""
     return str(_read("weather_city", "") or "").strip()
-
-
-def sherlock_lookup_for(title: str, app_key: str | None = None) -> dict | None:
-    """某个会话已经留存的那次公开账号检索结果；没有就返回 None。"""
-    name = normalize_chat_title(title or "")
-    if not name:
-        return None
-    configs = _read("sherlock_lookups", {})
-    if not isinstance(configs, dict):
-        return None
-    app_key = (app_key or "wechat").strip().lower()
-    key = _auto_reply_key(name, app_key)
-    value = configs.get(key)
-    if value is None and app_key == "wechat":
-        value = configs.get(name)
-    return dict(value) if isinstance(value, dict) else None
-
-
-def set_sherlock_lookup(title: str, record: dict, app_key: str | None = None) -> None:
-    """保存一个会话的公开账号检索结果，使它以后不会再被自动检索。"""
-    name = normalize_chat_title(title or "")
-    if not name:
-        return
-    configs = _read("sherlock_lookups", {})
-    configs = dict(configs) if isinstance(configs, dict) else {}
-    app_key = (app_key or "wechat").strip().lower()
-    key = _auto_reply_key(name, app_key)
-    if app_key == "wechat":
-        configs.pop(name, None)
-    if record:
-        configs[key] = dict(record)
-    else:
-        configs.pop(key, None)
-    save(sherlock_lookup_value=configs)
 
 
 def window_size() -> tuple[int, int]:
@@ -679,8 +640,6 @@ def save(relationship_text: str | None = None, context_n: int | None = None, *,
          vision_model_text: str | None = None, vision_base_url_text: str | None = None,
          relationships_value: dict | None = None, key_info_value: dict | None = None,
          target_relationships_value: dict | None = None,
-         sherlock_auto_on: bool | None = None,
-         sherlock_lookup_value: dict | None = None,
          weather_enabled_on: bool | None = None, weather_city_text: str | None = None,
          window_width_value: int | None = None, window_height_value: int | None = None) -> None:
     """每个参数为空/None = 保留当前值。密钥只写进程环境 + HKCU\\Environment。"""
@@ -757,9 +716,6 @@ def save(relationship_text: str | None = None, context_n: int | None = None, *,
         "auto_reply_permissions": (_read("auto_reply_permissions", {}) if auto_reply_permissions_value is None
                                   else auto_reply_permissions_value),
         "key_info": key_info if key_info_value is None else dict(key_info_value),
-        "sherlock_auto": flag(sherlock_auto_on, sherlock_auto),
-        "sherlock_lookups": (dict(_read("sherlock_lookups", {}))
-                             if sherlock_lookup_value is None else dict(sherlock_lookup_value)),
         "weather_enabled": flag(weather_enabled_on, weather_enabled),
         "weather_city": (str(_read("weather_city", "") or "").strip()
                          if weather_city_text is None else str(weather_city_text).strip()[:60]),

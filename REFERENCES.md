@@ -26,11 +26,7 @@
 | --- | --- | --- |
 | zhuobichen/weflow-cli | 必需的运行时 CLI；本应用通过它只读获取会话、消息和缓存朋友圈，不随本仓库分发 | https://github.com/zhuobichen/weflow-cli |
 | hicccc77/WeFlow | WeFlow 数据工具生态与本地数据管理参考；微信数据库与密钥由 WeFlow 自行管理 | https://github.com/hicccc77/WeFlow |
-| 微博公开接口 | 公开账号检索来源之一；应用按微信昵称/微信号查询公开资料，并在必要时用公开搜索索引补查；使用匿名访客 cookie，不登录账号、不保存 cookie、不读取聊天内容 | https://weibo.com/ |
-| 抖音 / 快手公开搜索页面 | 公开账号检索来源；应用按微信昵称/微信号通过公开搜索索引（Bing、360）定位抖音、快手公开主页；不登录账号、不读取聊天内容，结果可能误报 | https://www.douyin.com/ 、 https://www.kuaishou.com/ |
 | yinkaisheng/Python-UIAutomation-for-Windows | Windows UI Automation 封装（pip 包 uiautomation）；用于只读跟随当前会话标题、用户点击「填入」时写入当前输入框，以及用户手动开启自动回复且条件满足、微信处于前台时写入候选、聚焦输入框并发送一次回车；不切换会话、不带入其他窗口 | https://github.com/yinkaisheng/Python-UIAutomation-for-Windows |
-| laggykiller/sqlcipher3 | SQLCipher Python 绑定（pip 包 sqlcipher3-wheels）；只读打开 WeFlow 联系人库以查询微信昵称和微信号，不修改数据库 | https://github.com/laggykiller/sqlcipher3 |
-| pyca/cryptography | 本地加密库（pip 包 cryptography）；解密 WeFlow 配置中的 `lock:` 值以只读连接联系人库 | https://github.com/pyca/cryptography |
 | wttr.in | 对方所在地天气与当天高低温/降水的公开 JSON 数据服务；仅在天气感知开启时发送从对方消息/朋友圈/关键信息识别出的城市名，识别不到时才发送用户填写的备用城市，不按本机网络出口定位，也不发送聊天内容 | https://wttr.in/ |
 
 ## 早期调研（未直接集成代码）

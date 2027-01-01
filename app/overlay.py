@@ -9,11 +9,11 @@ from datetime import datetime
 from math import isfinite
 from types import SimpleNamespace
 
-from PySide6.QtCore import QObject, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont
+from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QSizeGrip, QSizePolicy,
-    QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
+    QStackedWidget, QVBoxLayout, QWidget,
 )
 from qfluentwidgets import (
     BodyLabel, CardWidget, CheckBox, ComboBox, EditableComboBox, FluentIcon as FIF,
@@ -22,7 +22,7 @@ from qfluentwidgets import (
     setCustomStyleSheet, setFont, setTheme, setThemeColor,
 )
 
-from app import cn_lookup, settings, wechat_data
+from app import settings, wechat_data
 from app.version import VERSION
 from core import jev_client, llm, providers, relationship, style_distill, vision
 from core.questions import CHOICE_LABELS, JUDGE_QUESTIONS, build_state
@@ -232,7 +232,7 @@ class Overlay:
     def __init__(self, on_target_change=None, result_of=None, on_toggle_debug=None, app_key_of=None,
                  on_processing_change=None, on_logging_change=None, known_chats_of=None,
                  on_delete_local=None, on_generate=None, on_start_chat=None, on_clear_all=None,
-                 on_chat_opened=None, on_fill=None, on_sherlock_retry=None, on_start_topic=None):
+                 on_fill=None, on_start_topic=None):
         """result_of(会话名) → 那个会话上次的结果或 None；切着看别的会话时用它把旧结果放回来。
         on_target_change(会话名, 人名) → 用户在群里挑了回复对象。
         on_toggle_debug(开不开) → 开关调试视图那个独立窗口。
@@ -252,10 +252,7 @@ class Overlay:
         self.on_generate = on_generate
         self.on_start_chat = on_start_chat
         self.on_start_topic = on_start_topic
-        self.on_chat_opened = on_chat_opened
         self.on_fill = on_fill
-        self.on_sherlock_retry = on_sherlock_retry
-        self._sherlock = {}
         self._resize_ready = False
         self._resize_timer = QTimer(self.win if hasattr(self, "win") else self.app)
         self._radar_busy = False
@@ -595,34 +592,6 @@ class Overlay:
         self.autoReplyNote.setWordWrap(True)
         self.autoReplyNote.setAccessibleName("自动回复状态")
         body.addWidget(self.autoReplyNote)
-        self.sherlockNote = QTextBrowser()
-        self.sherlockNote.setOpenExternalLinks(False)
-        self.sherlockNote.setOpenLinks(False)
-        self.sherlockNote.setReadOnly(True)
-        self.sherlockNote.setFrameShape(QFrame.NoFrame)
-        self.sherlockNote.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.sherlockNote.setMaximumHeight(96)
-        self.sherlockNote.setMinimumHeight(24)
-        self.sherlockNote.document().setDocumentMargin(0)
-        self.sherlockNote.setStyleSheet(
-            f"QTextBrowser {{ background: transparent; border: none; color: {_MUTED}; "
-            f"font-size: 11px; }}")
-        self.sherlockNote.anchorClicked.connect(self._open_sherlock_link)
-        self.sherlockNote.setAccessibleName("公开账号检索结果")
-        self.sherlockNote.setToolTip("只查抖音/快手/微博；结果较多时可在框内滚动，点链接会在浏览器打开，均可能误报。")
-        self.sherlockNote.hide()
-        body.addWidget(self.sherlockNote)
-        self.sherlockActions = QWidget()
-        sherlock_action_row = QHBoxLayout(self.sherlockActions)
-        sherlock_action_row.setContentsMargins(0, 0, 0, 0)
-        sherlock_action_row.addStretch(1)
-        self.sherlockRetryButton = PushButton("重新检索")
-        self.sherlockRetryButton.setAccessibleName("重新检索公开账号")
-        self.sherlockRetryButton.setToolTip("用微信昵称和微信号重新检索抖音、快手、微博，并覆盖当前结果")
-        self.sherlockRetryButton.clicked.connect(self._retry_sherlock)
-        sherlock_action_row.addWidget(self.sherlockRetryButton)
-        self.sherlockActions.hide()
-        body.addWidget(self.sherlockActions)
         self.targetRow = QWidget()  # 只有开了「群聊指定回复对象」且这个会话是群聊才露出来
         target_row = QHBoxLayout(self.targetRow)
         target_row.setContentsMargins(0, 0, 0, 0)
@@ -845,19 +814,6 @@ class Overlay:
         box.addLayout(update_row)
         box.addWidget(self._hint(
             "只向 GitHub 查最新版本号，不发送任何数据。国内访问 GitHub 慢的话关掉也行。"
-        ))
-        sherlock_row = QHBoxLayout()
-        sherlock_row.addWidget(_label("打开会话时自动检索公开账号（抖音/快手/微博）", 13), 1)
-        self.sherlockSwitch = SwitchButton()
-        self.sherlockSwitch.setOnText("开")
-        self.sherlockSwitch.setOffText("关")
-        self.sherlockSwitch.setAccessibleName("打开会话时自动检索公开账号")
-        sherlock_row.addWidget(self.sherlockSwitch)
-        box.addLayout(sherlock_row)
-        box.addWidget(self._hint(
-            "每个白名单会话只自动检索一次（可点会话里的「重新检索」再次执行）；群聊会跳过。"
-            "只查抖音、快手、微博的公开账号；昵称和微信号会作为关键词发送给公开搜索引擎/平台，"
-            "结果可能有误报，请自行核对。"
         ))
         weather_row = QHBoxLayout()
         weather_row.addWidget(_label("生成建议时参考对方所在地天气", 13), 1)
@@ -1820,7 +1776,6 @@ class Overlay:
         self.thinkingSwitch.setChecked(settings.thinking())
         self.ignoredChatsEdit.setPlainText("\n".join(settings.ignored_chats("wechat")))
         self.updateSwitch.setChecked(settings.check_update())
-        self.sherlockSwitch.setChecked(settings.sherlock_auto())
         self.weatherSwitch.setChecked(settings.weather_enabled())
         self.weatherCityEdit.setText(settings.weather_city())
         self.set_debug_switch(settings.debug_view())  # 屏蔽信号地拨，别在加载时开关一遍窗口
@@ -1902,7 +1857,6 @@ class Overlay:
                           emoji_on=self.emojiSwitch.isChecked(),
                           thinking_on=self.thinkingSwitch.isChecked(),
                           check_update_on=self.updateSwitch.isChecked(),
-                          sherlock_auto_on=self.sherlockSwitch.isChecked(),
                           weather_enabled_on=self.weatherSwitch.isChecked(),
                           weather_city_text=self.weatherCityEdit.text().strip(),
                           auto_switch_on=False,
@@ -2551,156 +2505,6 @@ class Overlay:
         self._refresh_memory_reminder()
         self.show_cached(self.result_of(title) if self.result_of else None)
         self._refresh_reply_action()
-        self._show_sherlock(title)
-
-    def _show_sherlock(self, title):
-        """会话第一次被打开时通知主进程开始检索；已查过的直接显示。"""
-        state = self._sherlock.get(title)
-        if title and state is None and self.on_chat_opened:
-            try:
-                state = self.on_chat_opened(title)
-            except Exception:
-                log_event("sherlock.trigger_failed", level="warning", exc_info=True)
-                state = {"status": "error", "username": title, "error": "检索启动失败"}
-            if state is not None:
-                self._sherlock[title] = state
-        self._render_sherlock()
-
-    def _retry_sherlock(self):
-        """用户手动重新检索当前会话；不受“每个会话只自动检索一次”限制。"""
-        title = self._shown
-        if not title or not self.on_sherlock_retry:
-            return
-        try:
-            state = self.on_sherlock_retry(title)
-        except Exception:
-            log_event("sherlock.retry_failed", level="warning", exc_info=True)
-            state = {"status": "error", "username": title, "error": "重新检索启动失败"}
-        if state is None:
-            state = {"status": "error", "username": title, "error": "该会话当前无法重新检索"}
-        self._sherlock[title] = state
-        self._render_sherlock()
-
-    def ensure_sherlock(self):
-        """会话列表/群聊信息到位后补一次触发；已经查过的不会重复。"""
-        if self._shown:
-            self._show_sherlock(self._shown)
-
-    def set_sherlock(self, title, state):
-        """主进程线程完成/失败后回填；只重绘当前会话。"""
-        if not title:
-            return
-        self._sherlock[title] = state if state is not None else {}
-        if title == self._shown:
-            self._render_sherlock()
-
-    def _open_sherlock_link(self, url):
-        parsed = url if isinstance(url, QUrl) else QUrl(str(url or ""))
-        if parsed.scheme().lower() not in ("http", "https") or not parsed.host():
-            return
-        QDesktopServices.openUrl(parsed)
-
-    def _render_sherlock(self):
-        title = self._shown
-        state = self._sherlock.get(title)
-        if not title or not state:
-            self.sherlockNote.hide()
-            self.sherlockActions.hide()
-            return
-
-        def clean(value):
-            return str(value or "").replace("\ufffd", "")
-
-        status = state.get("status")
-        queries = [
-            query for query in (state.get("queries") or [])
-            if isinstance(query, dict) and str(query.get("value") or "").strip()
-        ]
-        query_parts = []
-        for query in queries:
-            label = clean(query.get("label") or "微信昵称")
-            value = clean(query.get("value") or "")
-            query_parts.append(f"{label}「{value}」")
-        query_text = "、".join(query_parts)
-        username = clean(state.get("username") or title)
-        tooltip_parts = []
-        if status == "searching":
-            text = "正在检索抖音/快手/微博公开账号…"
-            height = 26
-            tooltip_parts.append("只使用微信昵称和微信号，不读取或发送聊天正文。")
-            if query_text:
-                tooltip_parts.append(f"本次按 {query_text} 检索。")
-        elif status == "error":
-            error = clean(state.get("error") or "未知错误")[:300]
-            prefix = (f"公开账号检索按 {query_text} 失败" if query_text
-                      else f"公开账号检索按「{username}」失败")
-            text = html.escape(
-                f"{prefix}：{error}（本会话不会自动重试，可点「重新检索」）",
-                quote=True)
-            height = 46
-        else:
-            results = state.get("results") or []
-            when = str(state.get("at") or "")
-            valid = []
-            seen = set()
-            for item in results:
-                if not isinstance(item, dict) or not cn_lookup.is_domestic_result(item):
-                    continue
-                raw_site = str(item.get("site") or "")
-                raw_url = str(item.get("url") or "")
-                if "\ufffd" in raw_site or "\ufffd" in raw_url:
-                    continue
-                site = clean(raw_site).strip()
-                url_text = raw_url.strip()
-                if not site or not url_text.lower().startswith(("http://", "https://")):
-                    continue
-                if url_text in seen:
-                    continue
-                seen.add(url_text)
-                name = clean(item.get("name")).strip()[:80]
-                valid.append((site, name, url_text))
-            if valid:
-                lines = [
-                    f'<span style="color:{_MUTED}">公开账号线索 {len(valid)} 条 · '
-                    f'点击打开（可能误报）</span>'
-                ]
-                for site, name, url_text in valid:
-                    url = html.escape(url_text, quote=True)
-                    label = html.escape(name or "主页", quote=True)
-                    site_html = html.escape(site, quote=True)
-                    lines.append(
-                        f'<a href="{url}" style="color:{_GREEN}; text-decoration:none;">'
-                        f'{site_html} · {label}</a>')
-                text = "<br>".join(lines)
-                height = min(96, 10 + 18 * (len(valid) + 1))
-            else:
-                text = "未发现抖音/快手/微博的公开账号线索。"
-                height = 44
-            tooltip_parts.append(
-                "仅用微信昵称和微信号查询抖音、快手、微博（不用备注）；"
-                "点链接会在浏览器打开，均可能误报。")
-            if query_text:
-                tooltip_parts.append(f"本次检索依据：{query_text}。")
-            if when:
-                tooltip_parts.append(f"检索于 {when}。")
-            warnings = [clean(item) for item in (state.get("warnings") or []) if item]
-            if warnings:
-                tooltip_parts.append("部分检索未完成：" + "；".join(warnings)[:300])
-        self.sherlockNote.setText(text)
-        self.sherlockNote.setToolTip(
-            " ".join(tooltip_parts)
-            or "只查抖音/快手/微博；点链接会在浏览器打开，均可能误报。")
-        self.sherlockNote.setFixedHeight(height)
-        self.sherlockNote.show()
-        scrollbar = getattr(self.sherlockNote, "verticalScrollBar", None)
-        if callable(scrollbar):
-            scrollbar().setValue(0)
-        self.sherlockRetryButton.setEnabled(status != "searching")
-        self.sherlockRetryButton.setText("检索中…" if status == "searching" else "重新检索")
-        if self.on_sherlock_retry:
-            self.sherlockActions.show()
-        else:
-            self.sherlockActions.hide()
 
     def _refresh_memory_reminder(self):
         app_key = self.app_key_of()

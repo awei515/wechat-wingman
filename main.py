@@ -14,8 +14,7 @@ import time
 import traceback
 from collections import deque
 
-from app import settings, update, wechat_contacts, wechat_data, wechat_input, worker
-from app import cn_lookup
+from app import settings, update, wechat_data, wechat_input, worker
 from app.message_store import align_messages
 from app.overlay import Overlay
 from app.version import VERSION
@@ -33,7 +32,6 @@ state = {"chat": "", "busy": False, "rerun": None, "analysis_task": None}
 results = queue.Queue()
 retry_notices = queue.Queue()
 update_result = queue.Queue()
-sherlock_results = queue.Queue()
 sessions = {}
 logging_queue = None
 logging_control = None
@@ -43,9 +41,6 @@ stop_reader = None
 ov = None
 _reader_was_error = False
 _overlay_titles = []
-_sherlock_running = set()
-_sherlock_gate = threading.Semaphore(1)
-CN_LOOKUP_CACHE_VERSION = 2
 _sessions_loaded = False
 current_chat_queue = queue.Queue()
 _watch_stop = threading.Event()
@@ -894,8 +889,6 @@ def on_sessions(items):
         for title, item in sessions.items():
             if title and title not in chats:
                 chat_of(title)
-        if hasattr(ov, "ensure_sherlock"):
-            ov.ensure_sherlock()
         _follow_current_chat()
 
 
@@ -928,190 +921,6 @@ def drain_reader():
                 _reader_was_error = False
         elif kind in ("reader_stopped", "dead") and ov is not None:
             ov.set_status("WeFlow 只读读取已停止", "warning")
-
-
-def _sherlock_record(identity):
-    """按微信昵称、微信号检索抖音、快手、微博公开账号，合并去重。"""
-    queries = list(identity.get("queries") or [])
-    if not queries:
-        raise RuntimeError("该联系人没有可用的微信昵称或微信号，未检索。")
-    found = []
-    seen = set()
-    failures = []
-    attempted = 0
-    failed_queries = 0
-
-    def merge(items, label, value):
-        for item in items or []:
-            if not isinstance(item, dict) or not cn_lookup.is_domestic_result(item):
-                continue
-            site = str(item.get("site") or "")
-            name = str(item.get("name") or "")
-            url = str(item.get("url") or "")
-            if not site or not url or "\ufffd" in site or "\ufffd" in url:
-                continue
-            key = (site, url)
-            if key in seen:
-                continue
-            seen.add(key)
-            found.append({
-                "site": site, "name": name, "url": url,
-                "via": label, "query": value,
-            })
-
-    for query in queries:
-        label = str(query.get("label") or "微信昵称")
-        value = str(query.get("value") or "").strip()
-        if not value:
-            continue
-        attempted += 1
-        query_ok = False
-        try:
-            items, cn_warnings = cn_lookup.lookup(value)
-        except Exception as exc:
-            message = redact_text(str(exc) or exc.__class__.__name__)[:200]
-            failures.append(f"{label}国内平台检索失败：{message}")
-        else:
-            query_ok = True
-            merge(items, label, value)
-            for warning in cn_warnings or []:
-                failures.append(f"{label}国内平台：{redact_text(str(warning))[:200]}")
-        if not query_ok:
-            failed_queries += 1
-    if attempted and failed_queries == attempted:
-        raise RuntimeError("；".join(failures))
-    record = {
-        "status": "done",
-        "cache_version": CN_LOOKUP_CACHE_VERSION,
-        "platforms": list(cn_lookup.DOMESTIC_SITES),
-        "username": str(identity.get("username") or ""),
-        "identity": {
-            "nick_name": str(identity.get("nick_name") or ""),
-            "alias": str(identity.get("alias") or ""),
-        },
-        "queries": queries,
-        "results": found,
-        "at": time.strftime("%Y-%m-%d %H:%M"),
-    }
-    if failures:
-        record["warnings"] = failures
-    return record
-
-
-def _sherlock_bg(title, username=""):
-    """后台线程：解析联系人昵称/微信号并查询抖音/快手/微博，不碰 Qt 或配置文件。"""
-    with _sherlock_gate:
-        identity = None
-        try:
-            identity = wechat_contacts.resolve_identity(username)
-            record = _sherlock_record(identity)
-        except Exception as exc:
-            message = redact_text(str(exc) or exc.__class__.__name__)[:300]
-            log_event("sherlock.failed", level="warning", chat=title, error=message)
-            record = {
-                "status": "error",
-                "cache_version": CN_LOOKUP_CACHE_VERSION,
-                "platforms": list(cn_lookup.DOMESTIC_SITES),
-                "username": str(username or title),
-                "error": message,
-                "at": time.strftime("%Y-%m-%d %H:%M"),
-            }
-            if isinstance(identity, dict):
-                record["queries"] = list(identity.get("queries") or [])
-                record["identity"] = {
-                    "nick_name": str(identity.get("nick_name") or ""),
-                    "alias": str(identity.get("alias") or ""),
-                }
-        sherlock_results.put((title, record))
-
-
-def _start_sherlock(title, username):
-    """启动后台检索；同一会话同时只运行一个。"""
-    if title in _sherlock_running:
-        return {"status": "searching", "username": username}
-    _sherlock_running.add(title)
-    threading.Thread(target=_sherlock_bg, args=(title, username), daemon=True,
-                     name="sherlock-lookup").start()
-    return {"status": "searching", "username": username}
-
-
-def on_chat_opened(title):
-    """UI 首次打开白名单会话时调用；旧版含海外/B站的结果会重查一次。"""
-    title = settings.normalize_chat_title(title or "")
-    if not title:
-        return None
-    if chat_is_ignored(title) or not chat_in_whitelist(title):
-        return None
-    existing = settings.sherlock_lookup_for(title, "wechat")
-    auto = settings.sherlock_auto()
-    if existing and _sherlock_cache_current(existing) and (
-            existing.get("queries") or not auto):
-        return existing
-    if not auto:
-        return None
-    if not _sessions_loaded:
-        return None
-    item = sessions.get(title) or {}
-    username = str(item.get("username") or "")
-    if item.get("kind") == "group" or username.endswith("@chatroom"):
-        return None
-    if not username:
-        return None
-    return _start_sherlock(title, username)
-
-
-def _sherlock_cache_has_garbled(record):
-    """旧版本把 GBK 输出按 UTF-8 解码，缓存里可能含有乱码；打开时重查一次。"""
-    if not isinstance(record, dict):
-        return False
-    for item in record.get("results") or []:
-        if not isinstance(item, dict):
-            continue
-        if "\ufffd" in str(item.get("url") or "") or "\ufffd" in str(item.get("site") or ""):
-            return True
-    return False
-
-
-def _sherlock_cache_current(record):
-    """缓存是否来自当前“仅抖音/快手/微博”的检索版本。"""
-    return (isinstance(record, dict)
-            and record.get("cache_version") == CN_LOOKUP_CACHE_VERSION
-            and not _sherlock_cache_has_garbled(record))
-
-
-def retry_sherlock(title):
-    """用户点「重新检索」时调用：忽略自动开关和已有结果，仍只查白名单私聊。"""
-    title = settings.normalize_chat_title(title or "")
-    if not title:
-        return None
-    if chat_is_ignored(title) or not chat_in_whitelist(title):
-        return {"status": "error", "username": title, "error": "该会话不在分析白名单中，未重新检索。"}
-    if not _sessions_loaded:
-        return {"status": "error", "username": title, "error": "微信会话列表尚未读取完成，请稍后再试。"}
-    item = sessions.get(title) or {}
-    username = str(item.get("username") or "")
-    if item.get("kind") == "group" or username.endswith("@chatroom"):
-        return {"status": "error", "username": username or title, "error": "群聊不进行公开账号检索。"}
-    if not username:
-        return {"status": "error", "username": title, "error": "WeFlow 还没有该会话的联系人标识，暂时无法重新检索。"}
-    log_event("sherlock.retry", chat=title)
-    return _start_sherlock(title, username)
-
-
-def drain_sherlock():
-    """主线程消费后台结果：落盘一次，并刷新对应会话。"""
-    while True:
-        try:
-            title, record = sherlock_results.get_nowait()
-        except queue.Empty:
-            return
-        _sherlock_running.discard(title)
-        try:
-            settings.set_sherlock_lookup(title, record, "wechat")
-        except Exception:
-            log_event("sherlock.persist_failed", level="warning", chat=title, exc_info=True)
-        if ov is not None:
-            ov.set_sherlock(title, record)
 
 
 def drain():
@@ -1165,7 +974,6 @@ def tick():
     try:
         drain_reader()
         drain_current_chat()
-        drain_sherlock()
         drain()
         while True:
             try:
@@ -1218,8 +1026,7 @@ if __name__ == "__main__":
                  on_generate=manual_reply, on_start_chat=start_chat, on_start_topic=start_topic,
                  on_fill=fill_reply,
                  on_clear_all=clear_all_local_history,
-                 on_chat_opened=on_chat_opened,
-                 on_sherlock_retry=retry_sherlock)
+                 )
     sync_overlay_chats()
     if settings.analysis_enabled() and not settings.models_ready():
         ov.set_status("请先在设置中补全当前判断策略和起草模型配置；只读读取不受影响", "warning")
