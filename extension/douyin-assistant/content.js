@@ -8,6 +8,10 @@
   const MAX_HISTORY_STEPS = 30;
   const HISTORY_WAIT_MS = 450;
 
+  function emptyPrefs() {
+    return { autoSend: Object.create(null), autoReply: Object.create(null) };
+  }
+
   let host = null;
   let root = null;
   let messages = [];
@@ -19,6 +23,9 @@
   let busy = false;
   let collapsed = false;
   let wasOnChat = false;
+  let prefs = emptyPrefs();
+  let autoReplySeen = "";
+  let autoReplyBaselinePending = false;
 
   function isChatPage() {
     return CHAT_PAGE.test(location.pathname);
@@ -60,6 +67,43 @@
       .replace(/[\u200b-\u200d\ufeff]/g, "")
       .replace(/\s+/g, " ")
       .trim();
+  }
+
+  function sanitizePrefs(raw) {
+    const result = emptyPrefs();
+    if (!raw || typeof raw !== "object") return result;
+    for (const key of ["autoSend", "autoReply"]) {
+      const source = raw[key];
+      if (!source || typeof source !== "object") continue;
+      for (const [name, value] of Object.entries(source)) {
+        const cleaned = cleanText(name);
+        if (cleaned && value === true) result[key][cleaned] = true;
+      }
+    }
+    return result;
+  }
+
+  function loadPrefs() {
+    if (!chrome || !chrome.storage || !chrome.storage.local) return;
+    try {
+      chrome.storage.local.get(["wingmanDouyinPrefs"], (data) => {
+        if (chrome.runtime.lastError) return;
+        prefs = sanitizePrefs(data && data.wingmanDouyinPrefs);
+        autoReplySeen = JSON.stringify(messages);
+        updateAutoUi();
+      });
+    } catch (error) {
+      // 存储不可用时仍然可以手动填入、复制，只是自动开关不持久化。
+    }
+  }
+
+  function savePrefs() {
+    if (!chrome || !chrome.storage || !chrome.storage.local) return;
+    try {
+      chrome.storage.local.set({ wingmanDouyinPrefs: prefs });
+    } catch (error) {
+      // 自动开关在本次页面内仍然有效，但不持久化。
+    }
   }
 
   function plausibleContact(value) {
@@ -106,7 +150,18 @@
     history = [];
     historyContact = "";
     historyLoaded = false;
+    autoReplyBaselinePending = true;
+    autoReplySeen = "";
+    clearGenerated();
     return contact;
+  }
+
+  function clearGenerated() {
+    if (!root) return;
+    const candidateBox = role("candidates");
+    if (candidateBox) candidateBox.textContent = "";
+    const replyBox = role("reply");
+    if (replyBox) replyBox.value = "";
   }
 
   function role(name) {
@@ -161,6 +216,33 @@
     node.textContent = parts.join(" · ");
   }
 
+  function isAutoSendOn() {
+    return Boolean(contact && prefs.autoSend[contact]);
+  }
+
+  function isAutoReplyOn() {
+    return Boolean(contact && prefs.autoReply[contact]);
+  }
+
+  function updateAutoUi() {
+    if (!root) return;
+    const send = root.querySelector('[data-act="autosend"]');
+    const reply = root.querySelector('[data-act="autoreply"]');
+    const disabled = !contact;
+    if (send) {
+      send.disabled = disabled;
+      send.checked = !disabled && isAutoSendOn();
+      send.title = disabled ? "未识别到当前会话备注" : "开启后，生成或填入时会自动发送第 1 条候选";
+    }
+    if (reply) {
+      reply.disabled = disabled;
+      reply.checked = !disabled && isAutoReplyOn();
+      reply.title = disabled
+        ? "未识别到当前会话备注"
+        : "开启后，对方发来新消息时自动生成并发送；只处理开启后的新消息";
+    }
+  }
+
   function refreshMessages() {
     syncContact();
     const found = readMessages();
@@ -176,6 +258,11 @@
       // 旧历史已经翻完，但新消息仍在可见区；合并后再生成，避免把最新几条漏掉。
       history = mergeNewer(history, found).slice(-MAX_HISTORY_MESSAGES);
     }
+    if (autoReplyBaselinePending) {
+      autoReplyBaselinePending = false;
+      autoReplySeen = JSON.stringify(messages);
+    }
+    updateAutoUi();
     updatePeerNote();
     return messages;
   }
@@ -365,13 +452,18 @@
     });
   }
 
-  async function generate(mode = "reply") {
+  async function generate(mode = "reply", options = {}) {
     if (busy) return;
     const isOpener = mode === "opener";
+    const automatic = options.automatic === true;
     refreshMessages();
     if (!isOpener && !messages.length) {
       setStatus("没有读到当前会话消息，请先打开一个私信会话。", "warn");
       return;
+    }
+    if (!automatic && isAutoReplyOn()) {
+      // 用户手动点生成时，把当前消息记为“已处理”，避免自动回复再生成一次。
+      autoReplySeen = JSON.stringify(messages);
     }
     setBusy(true);
     try {
@@ -399,8 +491,34 @@
       if (!response || !response.ok) {
         throw new Error((response && response.error) || "生成失败");
       }
-      renderCandidates(response.candidates || []);
-      if (isOpener) {
+      const stillContact = syncContact();
+      if (!stillContact || stillContact !== currentContact) {
+        setStatus("生成期间会话已切换，已丢弃本次结果。", "warn");
+        return;
+      }
+      const candidates = Array.isArray(response.candidates) ? response.candidates : [];
+      renderCandidates(candidates);
+      const shouldAutoSend = response.reply_required !== false &&
+        (automatic ? isAutoReplyOn() : isAutoSendOn());
+      if (shouldAutoSend && candidates.length) {
+        const replyBox = role("reply");
+        if (replyBox) replyBox.value = candidates[0];
+        const candidateBox = role("candidates");
+        const firstButton = candidateBox && candidateBox.querySelector(".candidate");
+        if (firstButton) {
+          firstButton.classList.add("selected");
+          firstButton.click();
+        }
+        setStatus(automatic ? "检测到新消息，正在自动回复并发送…" : "已生成，正在自动发送第 1 条…", "info");
+        await sendChatMessage(candidates[0], automatic ? "自动回复" : "自动发送");
+      } else if (automatic) {
+        setStatus(
+          isAutoReplyOn()
+            ? "模型判断这轮可能不需要回复；未自动回复。"
+            : "自动回复已关闭，未发送。",
+          "warn"
+        );
+      } else if (isOpener) {
         setStatus("已生成主动开场。点击一条填入下方文本，再点击“填入输入框”。", "ok");
       } else {
         setStatus(
@@ -436,7 +554,138 @@
     return null;
   }
 
-  function fillReply() {
+  function editorText(editor) {
+    return cleanText(editor.innerText || editor.textContent || "");
+  }
+
+  function writeEditor(editor, text) {
+    editor.focus();
+    const selection = window.getSelection();
+    if (selection) {
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+    const inserted = document.execCommand("insertText", false, text);
+    if (!inserted) {
+      editor.textContent = text;
+      editor.dispatchEvent(new InputEvent("input", {
+        bubbles: true,
+        inputType: "insertText",
+        data: text
+      }));
+    }
+    return editorText(editor).includes(cleanText(text).slice(0, 12));
+  }
+
+  function usableButton(node) {
+    if (!node || typeof node.getBoundingClientRect !== "function") return false;
+    if (node.disabled === true || node.getAttribute("aria-disabled") === "true") return false;
+    const rect = node.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const style = window.getComputedStyle(node);
+    return style.visibility !== "hidden" && style.display !== "none" && style.pointerEvents !== "none";
+  }
+
+  function findSendButton(editor) {
+    const selectors = [
+      ".messageMsgInputpublishRedBtn",
+      ".messageMsgInputpublishBtn",
+      ".e2e-send-msg-btn",
+      '[class*="messageMsgInputpublishRedBtn"]',
+      '[class*="messageMsgInputpublishBtn"]',
+      '[class*="e2e-send-msg-btn"]',
+      '[data-e2e="msg-send"]',
+      '[data-e2e="message-send"]',
+      '[data-e2e="send-msg-btn"]',
+      '[aria-label*="发送"]',
+      '[title*="发送"]'
+    ];
+    let scope = editor;
+    for (let depth = 0; depth < 9 && scope; depth++) {
+      for (const selector of selectors) {
+        const nodes = Array.from(scope.querySelectorAll(selector));
+        const usable = nodes
+          .filter((node) => node !== editor && usableButton(node))
+          .map((node) => node.closest('button, [role="button"]') || node)
+          .filter((node, index, list) => usableButton(node) && list.indexOf(node) === index);
+        if (usable.length) {
+          const active = usable.find((node) => /red|publish/i.test(String(node.className || "")));
+          return active || usable[usable.length - 1];
+        }
+      }
+      scope = scope.parentElement;
+    }
+    return null;
+  }
+
+  function countOwnMessages(text) {
+    const wanted = cleanText(text);
+    return readAllMessages().filter((item) => item.from === "me" && cleanText(item.text) === wanted).length;
+  }
+
+  async function sendChatMessage(text, label = "") {
+    const prefix = label ? `${label}：` : "";
+    const content = String(text || "").trim();
+    if (!content) {
+      setStatus(`${prefix}内容为空，未发送。`, "warn");
+      return false;
+    }
+    const editor = findEditor();
+    if (!editor) {
+      setStatus(`${prefix}找不到抖音私信输入框，未发送。`, "err");
+      return false;
+    }
+    if (editorText(editor)) {
+      setStatus(`${prefix}输入框已有内容，未自动发送；请先清空输入框。`, "warn");
+      return false;
+    }
+    const before = countOwnMessages(content);
+    try {
+      if (!writeEditor(editor, content)) {
+        setStatus(`${prefix}写入输入框失败，未发送。`, "err");
+        return false;
+      }
+    } catch (error) {
+      setStatus(`${prefix}写入输入框失败，未发送。`, "err");
+      return false;
+    }
+    await sleep(350);
+    let button = null;
+    for (let i = 0; i < 10 && !button; i++) {
+      button = findSendButton(editor);
+      if (!button) await sleep(100);
+    }
+    if (!button) {
+      setStatus(`${prefix}找不到发送按钮，未自动发送；请手动发送。`, "warn");
+      return false;
+    }
+    button.click();
+    let cleared = false;
+    for (let i = 0; i < 20; i++) {
+      await sleep(150);
+      if (!editorText(editor)) {
+        cleared = true;
+        break;
+      }
+    }
+    await sleep(250);
+    const after = countOwnMessages(content);
+    if (cleared && after > before) {
+      setStatus(`${prefix}已发送。`, "ok");
+      return true;
+    }
+    if (cleared) {
+      setStatus(`${prefix}已点击发送且输入框已清空，但暂未回读到新消息；请检查是否已发出。`, "warn");
+      return true;
+    }
+    setStatus(`${prefix}自动发送未生效（输入框仍有内容）。为避免重复发送，未再次点击；请手动处理。`, "warn");
+    return false;
+  }
+
+  async function fillReply() {
+    refreshMessages();
     const textarea = role("reply");
     if (!textarea) return;
     const text = textarea.value.trim();
@@ -444,33 +693,18 @@
       setStatus("回复内容为空，请先生成或输入内容。", "warn");
       return;
     }
-    refreshMessages();
+    if (isAutoSendOn()) {
+      await sendChatMessage(text, "自动发送");
+      return;
+    }
     const editor = findEditor();
     if (!editor) {
       setStatus("找不到抖音私信输入框，请先打开一个私信会话；也可以先复制后手动粘贴。", "err");
       return;
     }
     try {
-      editor.focus();
-      const selection = window.getSelection();
-      if (selection) {
-        const range = document.createRange();
-        range.selectNodeContents(editor);
-        selection.removeAllRanges();
-        selection.addRange(range);
-      }
-      const inserted = document.execCommand("insertText", false, text);
-      if (!inserted) {
-        editor.textContent = text;
-        editor.dispatchEvent(new InputEvent("input", {
-          bubbles: true,
-          inputType: "insertText",
-          data: text
-        }));
-      }
-      const shown = (editor.innerText || editor.textContent || "").replace(/\u200b/g, "").trim();
-      if (shown.includes(text.slice(0, 12))) {
-        setStatus("已填入输入框。请检查内容后自行按回车发送；插件不会自动发送。", "ok");
+      if (writeEditor(editor, text)) {
+        setStatus("已填入输入框。请检查内容后自行按回车发送。", "ok");
       } else {
         setStatus("已尝试填入，但输入框内容看起来不一致；请检查或点击“复制”粘贴。", "warn");
       }
@@ -527,6 +761,44 @@
     root.querySelector('[data-act="opener"]').addEventListener("click", () => generate("opener"));
     root.querySelector('[data-act="fill"]').addEventListener("click", fillReply);
     root.querySelector('[data-act="copy"]').addEventListener("click", copyReply);
+    root.querySelector('[data-act="autosend"]').addEventListener("change", (event) => {
+      if (!contact) {
+        event.target.checked = false;
+        setStatus("未识别到当前会话备注，无法开启自动发送。", "warn");
+        return;
+      }
+      if (event.target.checked) prefs.autoSend[contact] = true;
+      else delete prefs.autoSend[contact];
+      savePrefs();
+      updateAutoUi();
+      setStatus(
+        event.target.checked
+          ? "已开启自动发送：生成后或点“填入输入框”时会发送第 1 条。"
+          : "已关闭自动发送。",
+        "info"
+      );
+    });
+    root.querySelector('[data-act="autoreply"]').addEventListener("change", (event) => {
+      if (!contact) {
+        event.target.checked = false;
+        setStatus("未识别到当前会话备注，无法开启自动回复。", "warn");
+        return;
+      }
+      if (event.target.checked) {
+        prefs.autoReply[contact] = true;
+        autoReplySeen = JSON.stringify(messages);
+      } else {
+        delete prefs.autoReply[contact];
+      }
+      savePrefs();
+      updateAutoUi();
+      setStatus(
+        event.target.checked
+          ? "已开启自动回复：只处理开启后收到的对方新消息；需要保持当前私信页为可见标签。"
+          : "已关闭自动回复。",
+        "info"
+      );
+    });
   }
 
   function ensureHost() {
@@ -660,6 +932,16 @@
           line-height: 1.5;
         }
         textarea:focus { outline: 1px solid #60a5fa; }
+        .auto-row { align-items: center; justify-content: space-between; gap: 8px; }
+        .auto-row label {
+          display: flex;
+          align-items: center;
+          gap: 4px;
+          color: #cbd5e1;
+          font-size: 11px;
+          cursor: pointer;
+        }
+        .auto-row input { margin: 0; accent-color: #2563eb; }
         .foot { color: #768297; font-size: 10px; }
         .bubble { pointer-events: auto; }
         .bubble button {
@@ -679,7 +961,7 @@
           <button data-act="collapse" title="收起">—</button>
         </div>
         <div class="body">
-          <div class="hint">读取当前私信会话；生成时会自动向上翻历史消息（最多保留 120 条），并按相同备注共享微信/抖音的记忆。填入后由你自行按回车发送；不会自动发送或切换会话。</div>
+          <div class="hint">读取当前私信会话；生成时会自动向上翻历史消息（最多保留 120 条），并按相同备注共享微信/抖音的记忆。自动开关默认关闭，只对当前备注生效；输入框有草稿时不会发送。</div>
           <div class="hint" data-role="peer"></div>
           <div class="messages" data-role="messages"></div>
           <div class="row">
@@ -695,7 +977,11 @@
             <button data-act="fill" class="primary">填入输入框</button>
             <button data-act="copy">复制</button>
           </div>
-          <div class="foot">候选由本机微信小助手生成。插件只读取当前页面上的对话；翻历史只会滚动当前会话的消息区，不会切换会话。</div>
+          <div class="row auto-row">
+            <label title="开启后，生成或点填入时自动发送第 1 条候选"><input type="checkbox" data-act="autosend" data-role="autosend"> 自动发送</label>
+            <label title="开启后，对方发来新消息时自动生成并发送；只处理开启后的新消息"><input type="checkbox" data-act="autoreply" data-role="autoreply"> 自动回复</label>
+          </div>
+          <div class="foot">候选由本机微信小助手生成。插件只读取当前页面上的对话；自动发送和自动回复只在输入框为空时生效，翻历史只滚动当前会话消息区，不会切换会话。</div>
         </div>
       </div>
       <div class="bubble" hidden><button data-act="expand" title="展开抖音私信助手">助手</button></div>
@@ -704,6 +990,7 @@
     root = shadow;
     bind();
     renderMessages(true);
+    updateAutoUi();
   }
 
   function syncRoute() {
@@ -722,12 +1009,55 @@
     wasOnChat = onChat;
   }
 
+  function maybeAutoReply() {
+    if (busy || !contact || !isAutoReplyOn() || !messages.length) return;
+    const signature = JSON.stringify(messages);
+    const last = messages[messages.length - 1];
+    if (!last || last.from !== "her") {
+      autoReplySeen = signature;
+      return;
+    }
+    if (document.visibilityState !== "visible") {
+      // 不在可见标签页时不回复；同时记下当前消息，避免切回来后补回旧消息。
+      autoReplySeen = signature;
+      return;
+    }
+    if (signature === autoReplySeen) return;
+    // 先标记为已处理，避免生成失败或页面轮询时重复触发。
+    autoReplySeen = signature;
+    const editor = findEditor();
+    if (editor && editorText(editor)) {
+      setStatus("检测到对方新消息，但输入框已有内容，未自动回复。", "warn");
+      return;
+    }
+    setStatus("检测到对方新消息，正在自动回复…", "info");
+    generate("reply", { automatic: true });
+  }
+
   function boot() {
+    loadPrefs();
     syncRoute();
     setInterval(() => {
       syncRoute();
-      if (isChatPage()) refreshMessages();
+      if (isChatPage()) {
+        refreshMessages();
+        maybeAutoReply();
+      }
     }, SLEEP_MS);
+    if (chrome && chrome.storage && chrome.storage.onChanged) {
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== "local" || !changes.wingmanDouyinPrefs) return;
+        prefs = sanitizePrefs(changes.wingmanDouyinPrefs.newValue);
+        autoReplySeen = JSON.stringify(messages);
+        updateAutoUi();
+      });
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && root) {
+        refreshMessages();
+        autoReplySeen = JSON.stringify(messages);
+      }
+    });
     chrome.runtime.onMessage.addListener((message) => {
       if (message && message.type === "wingman.show" && isChatPage()) {
         ensureHost();

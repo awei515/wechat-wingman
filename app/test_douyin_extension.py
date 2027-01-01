@@ -172,18 +172,27 @@ class DouyinExtensionAssetTests(unittest.TestCase):
         self.assertEqual(manifest["content_scripts"][0]["matches"], ["https://www.douyin.com/*"])
         self.assertEqual(manifest["background"]["service_worker"], "background.js")
         self.assertIn("http://127.0.0.1:18765/*", manifest["host_permissions"])
+        self.assertIn("storage", manifest.get("permissions", []))
         for path in manifest["icons"].values():
             self.assertTrue((EXTENSION / path).is_file(), path)
         for path in manifest["content_scripts"][0]["js"]:
             self.assertTrue((EXTENSION / path).is_file(), path)
 
-    def test_content_script_targets_private_chat_and_manual_fill_only(self):
+    def test_content_script_targets_private_chat_with_opt_in_auto_send(self):
         content = (EXTENSION / "content.js").read_text(encoding="utf-8")
         background = (EXTENSION / "background.js").read_text(encoding="utf-8")
         self.assertIn("msg-item-content", content)
         self.assertIn("data-slate-editor", content)
         self.assertIn("填入输入框", content)
-        self.assertIn("不会自动发送", content)
+        self.assertNotIn("不会自动发送", content)
+        self.assertIn("自动发送", content)
+        self.assertIn("自动回复", content)
+        self.assertIn("maybeAutoReply", content)
+        self.assertIn("wingmanDouyinPrefs", content)
+        self.assertIn("chrome.storage.local", content)
+        self.assertIn("messageMsgInputpublishBtn", content)
+        self.assertIn("data-act=\"autosend\"", content)
+        self.assertIn("data-act=\"autoreply\"", content)
         self.assertIn("主动开场", content)
         self.assertIn("wingman.opener", content)
         self.assertIn("loadHistory", content)
