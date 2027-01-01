@@ -1,0 +1,48 @@
+const BRIDGE_URL = "http://127.0.0.1:18765";
+
+async function draftWithLocalAssistant(messages) {
+  try {
+    const response = await fetch(`${BRIDGE_URL}/api/douyin/draft`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Wingman-Client": "douyin-extension"
+      },
+      body: JSON.stringify({ messages })
+    });
+    let data = {};
+    try {
+      data = await response.json();
+    } catch (error) {
+      data = {};
+    }
+    if (!response.ok || !data.ok) {
+      return {
+        ok: false,
+        error: data.error === "draft_failed"
+          ? "后端生成失败，请检查本机微信小助手的模型配置和日志。"
+          : `本机助手返回 HTTP ${response.status}，请确认微信小助手已启动。`
+      };
+    }
+    return { ok: true, ...data };
+  } catch (error) {
+    return {
+      ok: false,
+      error: "无法连接本机助手（127.0.0.1:18765），请先启动微信小助手。"
+    };
+  }
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message && message.type === "wingman.draft") {
+    const messages = Array.isArray(message.messages) ? message.messages : [];
+    draftWithLocalAssistant(messages).then(sendResponse);
+    return true;
+  }
+  return false;
+});
+
+chrome.action.onClicked.addListener((tab) => {
+  if (!tab || !tab.id) return;
+  chrome.tabs.sendMessage(tab.id, { type: "wingman.show" }).catch(() => {});
+});

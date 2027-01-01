@@ -14,7 +14,7 @@ import time
 import traceback
 from collections import deque
 
-from app import settings, update, wechat_data, wechat_input, worker
+from app import local_bridge, settings, update, wechat_data, wechat_input, worker
 from app.message_store import align_messages
 from app.overlay import Overlay
 from app.version import VERSION
@@ -475,6 +475,54 @@ def check_update_bg():
     r = update.check_latest(VERSION)
     if r:
         update_result.put(r)
+
+
+def douyin_draft(messages):
+    """Generate reply candidates for the browser extension's current chat.
+
+    The extension only sends the visible conversation text; it never supplies
+    relationship notes, credentials, or files. Requests are loopback-only.
+    """
+    try:
+        judge = settings.general_judge_config()
+        analysis_msgs = [(sender, text) for sender, text in messages]
+        result = analyze(
+            analysis_msgs,
+            "尚未设定关系阶段；这是抖音私信会话，请先了解对方。",
+            context=max(settings.context(), len(analysis_msgs)),
+            model=settings.draft_model() or None,
+            provider=settings.draft_provider(),
+            base_url=settings.draft_base_url() or None,
+            style=settings.style(),
+            thinking=settings.thinking(),
+            jev_provider=settings.jev_provider(),
+            jev_model=settings.jev_model() or None,
+            jev_base_url=settings.jev_base_url() or None,
+            laya_timeout=settings.laya_timeout(),
+            judge_mode=settings.judge_mode(),
+            llm_judge_provider=judge["provider"],
+            llm_judge_model=judge["model"] or None,
+            llm_judge_base_url=judge["base_url"] or None,
+            llm_judge_api_key=judge["api_key"],
+            signals="",
+            target_relationship="",
+            weather="",
+            emoji=settings.emoji_enabled(),
+        )
+        log_event("douyin.draft.completed",
+                  candidate_count=len(result.get("candidates") or []),
+                  ranking_valid=result.get("ranking_valid"),
+                  reply_required=result.get("reply_required", True))
+        return {
+            "candidates": result.get("candidates") or [],
+            "best_index": result.get("best_index", 0),
+            "ranking_valid": result.get("ranking_valid"),
+            "reply_required": result.get("reply_required", True),
+            "warnings": result.get("warnings") or [],
+        }
+    except Exception:
+        log_event("douyin.draft_failed", level="error", exc_info=True)
+        raise
 
 
 def start_analyze(title, msgs, manual=False, automatic=False):
@@ -1014,6 +1062,11 @@ if __name__ == "__main__":
 
     qInstallMessageHandler(qt_message_handler)
     ctypes.windll.user32.SetProcessDPIAware()
+    try:
+        local_bridge_server = local_bridge.start_bridge(douyin_draft)
+        log_event("local_bridge.started", port=local_bridge_server.server_port)
+    except OSError:
+        log_event("local_bridge.failed", level="warning", exc_info=True)
     reader_queue = multiprocessing.Queue()
     stop_reader = multiprocessing.Event()
     ov = Overlay(on_target_change=on_target_change,

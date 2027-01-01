@@ -35,6 +35,7 @@
 | --- | --- | --- |
 | SsssssSynqa/WeChat-ClaudeCode-MCP | 调研过基于 MCP 的微信只读读取方案，用于比较数据接口与权限边界 | https://github.com/SsssssSynqa/WeChat-ClaudeCode-MCP |
 | cluic/wxauto | 调研过 Windows 微信自动化方案；因需要窗口/输入自动化而未采用 | https://github.com/cluic/wxauto |
+| hty666-blip/douyin-ai-bot | 调研过抖音网页版私信 DOM、消息项/输入框选择器与人工确认/限流边界（MIT）；本项目浏览器扩展未拷贝其代码 | https://github.com/hty666-blip/douyin-ai-bot |
 
 ## 声明
 

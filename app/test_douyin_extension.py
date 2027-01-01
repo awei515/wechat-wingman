@@ -1,0 +1,120 @@
+# -*- coding: utf-8 -*-
+"""Tests for the optional Douyin web extension and its local callback."""
+from __future__ import annotations
+
+import json
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import main
+
+
+ROOT = Path(__file__).resolve().parent.parent
+EXTENSION = ROOT / "extension" / "douyin-assistant"
+
+
+class DouyinDraftTests(unittest.TestCase):
+    def setUp(self):
+        self.settings_patches = {
+            "general_judge_config": {
+                "provider": "judge-provider",
+                "model": "judge-model",
+                "base_url": "http://judge",
+                "api_key": "judge-key",
+            },
+            "context": 12,
+            "draft_model": "draft-model",
+            "draft_provider": "draft-provider",
+            "draft_base_url": "http://draft",
+            "style": "自然",
+            "thinking": False,
+            "jev_provider": "jev-provider",
+            "jev_model": None,
+            "jev_base_url": None,
+            "laya_timeout": 45,
+            "judge_mode": "rules",
+            "emoji_enabled": True,
+        }
+        self.patchers = []
+        for name, value in self.settings_patches.items():
+            patcher = mock.patch.object(main.settings, name, return_value=value)
+            patcher.start()
+            self.patchers.append(patcher)
+        self.addCleanup(self._stop_patchers)
+
+    def _stop_patchers(self):
+        for patcher in reversed(self.patchers):
+            patcher.stop()
+
+    def test_douyin_draft_filters_result_and_passes_visible_messages(self):
+        analysis_result = {
+            "candidates": ["候选A", "候选B"],
+            "best_index": 1,
+            "ranking_valid": True,
+            "reply_required": False,
+            "warnings": ["可能需要冷静一下"],
+            "answers": {"hidden": "not for extension"},
+        }
+        with mock.patch.object(main, "analyze", return_value=analysis_result) as analyze, \
+                mock.patch.object(main, "log_event"):
+            result = main.douyin_draft([("her", "在吗"), ("me", "在")])
+        self.assertEqual(result["candidates"], ["候选A", "候选B"])
+        self.assertEqual(result["best_index"], 1)
+        self.assertTrue(result["ranking_valid"])
+        self.assertFalse(result["reply_required"])
+        self.assertEqual(result["warnings"], ["可能需要冷静一下"])
+        self.assertNotIn("answers", result)
+        args, kwargs = analyze.call_args
+        self.assertEqual(args[0], [("her", "在吗"), ("me", "在")])
+        self.assertIn("尚未设定关系阶段", args[1])
+        self.assertEqual(kwargs["context"], 12)
+        self.assertEqual(kwargs["model"], "draft-model")
+        self.assertNotIn("reply_to", kwargs)
+        self.assertEqual(kwargs["signals"], "")
+        self.assertEqual(kwargs["target_relationship"], "")
+        self.assertEqual(kwargs["weather"], "")
+        self.assertTrue(kwargs["emoji"])
+
+    def test_douyin_draft_uses_longer_context_when_conversation_is_longer(self):
+        messages = [("her", "x")] * 20
+        with mock.patch.object(main.settings, "context", return_value=10), \
+                mock.patch.object(main, "analyze", return_value={"candidates": []}) as analyze, \
+                mock.patch.object(main, "log_event"):
+            main.douyin_draft(messages)
+        self.assertEqual(analyze.call_args.kwargs["context"], 20)
+
+    def test_douyin_draft_raises_and_logs_on_failure(self):
+        with mock.patch.object(main, "analyze", side_effect=RuntimeError("boom")), \
+                mock.patch.object(main, "log_event") as log_event:
+            with self.assertRaises(RuntimeError):
+                main.douyin_draft([("her", "hi")])
+        self.assertEqual(log_event.call_args.args[0], "douyin.draft_failed")
+
+
+class DouyinExtensionAssetTests(unittest.TestCase):
+    def test_manifest_loads_as_mv3_and_has_expected_permissions(self):
+        manifest = json.loads((EXTENSION / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["manifest_version"], 3)
+        self.assertEqual(manifest["content_scripts"][0]["matches"], ["https://www.douyin.com/*"])
+        self.assertEqual(manifest["background"]["service_worker"], "background.js")
+        self.assertIn("http://127.0.0.1:18765/*", manifest["host_permissions"])
+        for path in manifest["icons"].values():
+            self.assertTrue((EXTENSION / path).is_file(), path)
+        for path in manifest["content_scripts"][0]["js"]:
+            self.assertTrue((EXTENSION / path).is_file(), path)
+
+    def test_content_script_targets_private_chat_and_manual_fill_only(self):
+        content = (EXTENSION / "content.js").read_text(encoding="utf-8")
+        background = (EXTENSION / "background.js").read_text(encoding="utf-8")
+        self.assertIn("msg-item-content", content)
+        self.assertIn("data-slate-editor", content)
+        self.assertIn("填入输入框", content)
+        self.assertIn("不会自动发送", content)
+        self.assertNotIn("KeyboardEvent", content)
+        self.assertIn("X-Wingman-Client", background)
+        self.assertIn("douyin-extension", background)
+
+
+if __name__ == "__main__":
+    unittest.main()

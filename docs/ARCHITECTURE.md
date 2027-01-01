@@ -2,12 +2,15 @@
 
 ## 总览
 
-WeChat Wingman 是本地运行的 PySide6 悬浮窗应用，由三部分组成：
+WeChat Wingman 是本地运行的 PySide6 悬浮窗应用，由三部分组成（另有可选的抖音网页版私信浏览器扩展）：
 
 ```text
 WeFlow CLI（只读）→ app/worker.py（数据子进程）→ main.py（控制器/队列）
                                                    ├─ core/（模型与分析）
-                                                   └─ app/overlay.py（悬浮窗）
+                                                   ├─ app/overlay.py（悬浮窗）
+                                                   └─ app/local_bridge.py（127.0.0.1:18765，可选抖音扩展桥）
+                                                              ↑
+                                                   浏览器扩展（用户自行打开抖音私信页）
 ```
 
 **没有截图、OCR、鼠标模拟、窗口激活、自动切换或微信数据库写入。** 应用调用本机 WeFlow CLI 获取聊天数据。Windows UI Automation 用于：每秒读取当前聊天输入框标题让悬浮窗跟随；用户点击「填入」时读取/写入当前输入框（不发送）；用户为某会话手动开启自动回复且条件满足时写入候选、聚焦当前输入框并按一次回车发送。后两项由 `app/wechat_input.py` 封装，发送前必须校验当前会话标题、微信处于前台、输入框为空、生成与自动回复开启、会话在白名单且悬浮窗也查看同一会话。
@@ -28,6 +31,7 @@ WeFlow CLI（只读）→ app/worker.py（数据子进程）→ main.py（控制
 - 自动回复：聊天页 `autoReplySwitch` 只修改当前会话的 `auto_reply_permissions`，默认关闭。`maybe_auto_analyze` 以 `automatic=True` 启动分析并记录 `chat["auto_request_rev"]`；`drain` 收到自动结果后调用 `main.maybe_auto_send`，要求结果不是手动触发、生成建议开启、会话在白名单且未忽略、`auto_reply_allowed(title)` 为真、悬浮窗当前会话与标题一致、`reply_required` 非假，才把 `best_index` 对应的候选交给 `app.wechat_input.send_wechat_message`：先校验微信窗口处于前台、当前输入框 `Name` 与标题一致且内容为空，写入候选并回读校验，再通过 `SetFocus()` 聚焦输入框并发送一次 `{Enter}`；成功后确认输入框已清空。任何前置条件不满足都跳过，不切会话、不激活窗口、不点击、不移动鼠标，也不会向其他窗口发送按键；输入框已有草稿或微信不在前台时绝不写入。
   - 长上下文分析通过 `full_history` 调用 WeFlow 完整历史，并用 `app.message_store.align_messages` 对齐去重。
 - **悬浮窗 `app/overlay.py`**：Qt 界面、会话列表、白名单、设置、回复卡片、关系雷达。它不依赖已删除的 capture/fill/ocr 模块；填入委托给 `app.wechat_input`。
+- **可选抖音网页版私信扩展**：`extension/douyin-assistant` 是 Manifest V3 浏览器扩展；只有用户在浏览器打开抖音私信页（`/chat`）时才注入悬浮面板。扩展每 1.5 秒读取当前会话可见 DOM 文本（最多最近 40 条），点击「生成候选」时通过后台 service worker 向本机 `app/local_bridge.py` 发送请求；本机桥校验 `X-Wingman-Client: douyin-extension`、回环地址、CORS 扩展来源、请求大小（512KB）和消息条数/长度后调用 `main.douyin_draft()`。扩展把候选填入当前输入框，但不注册键盘发送逻辑；需要用户自行按回车。扩展不读取 Cookie、其他会话或其他网站，本机桥不保存聊天内容，只记录运行状态与错误。
 - **模型调用 `core/`**：提示词组装、Jev 判断、候选起草、排序、关系信号和关键信息提取、自我蒸馏。模型密钥优先读取环境变量。`core/time_context.py` 在每次调用时提供本机日期、星期、时间和 UTC 偏移；Jev 的 `chat.current_time` 与通用模型/起草系统提示词都会携带它，不落盘。回复、开场和换话题按设置追加适量或禁用 emoji 的表情规则。
 - **对方所在地天气 `core/weather_context.py`**：`main.weather_for_model()` 在 `analyze_bg` 和 `opener_bg` 中按 `weather_enabled` 读取天气。先用 `infer_weather_location()` 从对方消息（只取 `who=="her"`，需要定位动词线索）、对方朋友圈定位/文本、用户填写的关键信息备注中识别城市；识别不到时才用 `weather_city` 作为备用城市；两者都没有则不查询，不再按本机网络出口自动定位。城市非空时才调用公开 JSON 接口 `https://wttr.in/<城市>?format=j1&lang=zh`，只取当前天气、体感温度、湿度、风速与当天高低温/降水概率。结果按城市在进程内缓存约 30 分钟，失败缓存 5 分钟并返回空字符串；天气文本由 `with_current_time(..., weather=...)` 注入系统提示词，Jev 通用判断通过 `state.chat.weather` 读取，起草和开场也走同一入口。不会发送聊天内容，也不写入配置或日志正文。`full_history` 统一返回内部格式 `(who, sender, text)`，进入模型前再转成 `(who, text, name)`。
 
@@ -37,6 +41,7 @@ WeFlow CLI（只读）→ app/worker.py（数据子进程）→ main.py（控制
 - 每次 CLI 调用带超时；输出按 JSON 解析。任何失败都转为 `WeFlowError`，由 worker 以 `reader` 事件把可读错误发到界面，不静默崩溃。
 - 会话读取失败不会影响其他白名单会话；恢复后发送 `reader` 成功状态。
 - 微信升级导致的 `READ_FAILED` / 密钥错误会提示用户运行 `weflow-cli dbkey --scan --save --time-budget 25` 后重试。应用不自行扫描密钥。
+- 可选扩展通过本机回环 HTTP 桥 `127.0.0.1:18765` 工作：`GET /health` 返回运行状态，`POST /api/douyin/draft` 只接受带 `X-Wingman-Client: douyin-extension` 的 JSON；端口被占用时主程序记录警告但不影响微信功能。扩展只发送当前会话最近消息；本机桥失败时返回脱敏错误，不把模型密钥或微信数据写入扩展。
 
 ## 本地数据
 
@@ -46,9 +51,11 @@ WeFlow CLI（只读）→ app/worker.py（数据子进程）→ main.py（控制
 - `config.json` 保存白名单、忽略列表、目标关系、用户填写/提取的关键信息、窗口与模型设置等配置。
 - 旧版可能遗留 `messages.sqlite3`；`delete_local_chat` / `clear_all_local_history` 只清理该遗留缓存，不影响微信、WeFlow 或当前配置。
 - 日志记录运行状态、会话标题和错误类型，不记录聊天正文或模型密钥。
+- 抖音扩展不写本地存储；本机桥只在内存中处理扩展发来的当前会话消息与候选，不保存为文件。
 
 ## 依赖边界
 
 - 运行依赖：PySide6-Fluent-Widgets、pillow、uiautomation（及传递依赖 comtypes）和模型 SDK（openai、typesafe-sdk、anthropic、google-genai）。
+- 可选扩展依赖：Edge/Chrome（Manifest V3）；本机桥使用 Python 标准库 `ThreadingHTTPServer`，不新增 Python 依赖。
 - 外部依赖：用户自行安装的 WeFlow CLI（不随项目分发）。
 - 已移除：RapidOCR、onnxruntime、windows-capture、winsdk、app.capture、app.ocr、app.fill、app.media、app.history_reader、app.debugwin、app.chatapps 及鼠标/窗口探针。`app.fill` 的鼠标模拟不再存在；`app.wechat_input` 只通过 UI Automation 做用户点击后的输入框写入，以及用户显式开启自动回复且微信在前台时的受保护回车发送。

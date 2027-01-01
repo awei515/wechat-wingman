@@ -2,6 +2,12 @@
 
 ## 未发布（2027-01-01）
 
+### 抖音网页版私信浏览器扩展（可选）
+
+- 新增可选的 Edge/Chrome 扩展 `extension/douyin-assistant`：用户自行打开抖音网页版并进入私信页后，页面右侧自动显示悬浮面板；只读取**当前会话**可见消息，调用本机 WeChat Wingman 生成候选，点击「填入输入框」后由用户自行按回车发送。不自动打开/登录抖音、不读取 Cookie 或其他会话、不自动切换会话、不自动发送。
+- 新增 `app/local_bridge.py`：在 `127.0.0.1:18765` 提供只接受 `X-Wingman-Client: douyin-extension` 的本机桥（`/health`、`/api/douyin/draft`），限制 CORS 来源、请求体大小与消息条数/长度；`main.py` 增加 `douyin_draft()`，复用当前模型、Jev 判断、时间/天气、关系背景与风格设置。
+- 新增扩展 README、主 README、ARCHITECTURE、PRIVACY、TROUBLESHOOTING、REFERENCES、NOTICE 说明；新增 `app/test_local_bridge.py` 与 `app/test_douyin_extension.py`，覆盖本机桥来源/异常边界、候选过滤和扩展静态行为。
+
 ### 取消公开账号检索
 
 - 按用户要求移除公开账号检索功能：删除 `app/cn_lookup.py`、`app/wechat_contacts.py` 及对应测试；移除 `main.py` 检索线程/队列/缓存与 `on_chat_opened`/`retry_sherlock`；移除 `overlay.py` 结果框、设置开关和「重新检索」入口。

@@ -2,6 +2,8 @@
 
 **聊天数据只读的微信聊天副驾。** 它通过本机 [WeFlow CLI](https://github.com/zhuobichen/weflow-cli) 读取你指定的会话，给出有依据的回复建议和关系参考，**不截图、不 OCR、不移动鼠标、不切换微信窗口；默认不自动发送消息**；只读跟随你当前在微信里打开的白名单会话，并只切换悬浮窗自己的显示内容；只有你点「填入」时写入微信当前会话的输入框，或为某个白名单会话手动开启「自动回复」后由 UI Automation 写入候选，并在微信已在前台时聚焦输入框发送回车。
 
+另有一个可选的**抖音网页版私信浏览器扩展**：由你自己打开并登录抖音，进入私信页后扩展自动在页面右侧显示面板，只读取当前会话，生成候选并填入输入框，由你自行按回车发送；它不会自动打开浏览器、读取其他会话或自动发送。
+
 [![tests](https://github.com/awei515/wechat-wingman/actions/workflows/tests.yml/badge.svg)](https://github.com/awei515/wechat-wingman/actions/workflows/tests.yml)
 
 > 只处理你自己设备上、自己有权查看的聊天。聊天正文只存在 WeFlow 与内存中；WeChat Wingman 不建立聊天数据库。只有你加入分析白名单，并且当前微信会话出现对方新消息、或你点了「回复」/「发起聊天」时，才会把该会话的上下文发送给你配置的模型服务。
@@ -18,6 +20,7 @@
 - **自我蒸馏与 emoji 开关**：从你在白名单会话里的发言提炼说话风格卡，让建议更接近你自己的口吻；可重新生成或手动修改。设置里可开关「回复中使用 emoji」（默认开启）：开启时回复、开场和换话题候选可适量使用常见 emoji，关闭时完全不使用。
 - **当前时间感知**：每次判断、排序、起草回复/开场以及 Jev 状态里，都会带上本机当前日期、星期和 UTC 偏移，模型能正确理解“今天、明天、周末、周几”等相对时间；不会保存进配置或聊天记录。
 - **对方所在地天气（可选）**：开启后，每次判断、排序、起草回复/开场都会带上对方所在地的天气、当天高低温与降水概率。应用优先从对方的聊天消息（如“我在成都”）、对方朋友圈定位和你填写的“关键信息”备注中识别城市，不会用你的消息或本机网络出口推断；识别不到时才使用设置中的备用城市，备用城市也留空则不参考天气。天气结果只缓存在内存约 30 分钟，获取失败时不会让模型凭空猜天气。会向公开服务 wttr.in 发送识别出的城市名（不发送聊天内容），可在设置中关闭。
+- **抖音网页版私信（可选浏览器扩展）**：在 Edge/Chrome 中加载 `extension/douyin-assistant` 后，你自行打开抖音私信页，页面右侧会自动出现悬浮面板；它只读取当前会话，调用本机 Wingman 生成候选，点击「填入输入框」后由你自行按回车发送。不会自动打开/登录抖音、切换会话或自动发送。详见 [extension/douyin-assistant/README.md](extension/douyin-assistant/README.md)。
 - **窗口管理**：可调整大小、置顶开关、紧凑模式；关闭悬浮窗不会影响微信使用。
 - **清理旧版缓存**：保留“删除本机记录 / 清空全部本地聊天记录”按钮，仅用于清理旧版本可能遗留的 `messages.sqlite3`，不会碰微信、WeFlow 或当前设置。
 
@@ -28,6 +31,7 @@
 3. 在悬浮窗的会话列表里选择要分析的会话；应用也会只读发现你在微信里当前打开的白名单会话，并只切换悬浮窗的查看对象。
 4. 当前微信会话收到对方新消息、且悬浮窗正在查看同一白名单会话时，会自动生成建议；也可在需要时点 **回复**；想主动开场时点 **发起聊天**；想自然转向时点 **换个话题**。建议生成后可以复制；把微信切到对应会话后点 **填入**，候选会追加到当前输入框，检查后再发送。需要自动发送时，在聊天页开启当前会话的 **自动回复**；应用只会在微信仍打开该会话、输入框为空且你已授权时发送推荐候选。
 5. 如需完整历史、朋友圈或互动信号，请确认 WeFlow CLI 已安装并完成初始化；否则相关读取会失败并显示错误。
+6. 如需抖音网页版私信：启动本机 Wingman，按下方说明在浏览器加载扩展，然后自己打开 `https://www.douyin.com/chat` 并进入会话；面板会在页面右侧自动出现。生成候选后点击「填入输入框」，检查后由你按回车发送。
 
 ### 不会做的事
 
@@ -35,6 +39,7 @@
 - 默认不自动发送消息；自动回复必须由你在具体白名单会话里手动开启，且必须同时满足生成建议开启、悬浮窗与微信当前会话一致、微信处于前台、输入框为空等条件，才会发送推荐候选。不切换会话、不激活窗口、不抢占鼠标；自动回复发送时仅在微信已在前台时聚焦当前输入框并按一次回车，不会向其他窗口发送按键。
 - 不修改微信数据库；只在你点击「填入」时写入当前会话的输入框，或在你开启该会话自动回复且条件满足时通过 UI Automation 写入候选并聚焦输入框发送回车；不操作语音、转账、红包、好友或群聊管理。
 - 不导入或导出聊天记录文件；WeFlow 的数据库和密钥由 WeFlow 自己管理。
+- 抖音网页版私信由独立浏览器扩展处理：只读取你**当前打开的当前会话**可见文本，发送到本机 `127.0.0.1:18765`；不读取 Cookie、其他会话或其他网站，不自动发送。填入输入框后需要你检查并自行按回车。
 
 ## 前置条件
 
@@ -42,6 +47,7 @@
 - Python 3.10–3.12（推荐 64 位 Python 3.12）。
 - **必需：**本机已安装并初始化 [WeFlow CLI](https://github.com/zhuobichen/weflow-cli)（其自身需要 Node.js 和 Python）。WeChat Wingman 通过 `weflow.cmd` / `weflow-cli` 调用它。
 - 一个 OpenAI 兼容 / DeepSeek / Anthropic / Gemini 模型 API Key。没有 Key 时无法生成 AI 建议，但仍可查看会话和关系页面。
+- 可选：Edge 或 Chrome 浏览器，用于抖音网页版私信扩展。
 
 > WeChat Wingman 不直接解密微信聊天数据库，也不负责安装、初始化或重新扫描 WeFlow 密钥。如果会话读取报错，请在微信升级后按 WeFlow 文档重新扫描密钥。
 
@@ -81,6 +87,16 @@ powershell -ExecutionPolicy Bypass -File .\uninstall-autostart.ps1
 & "$env:LOCALAPPDATA\WeChatWingman\venv\Scripts\pythonw.exe" main.py
 ```
 
+### 安装抖音网页版私信扩展（可选）
+
+1. 先启动 WeChat Wingman（本机桥监听 `127.0.0.1:18765`）。
+2. 在浏览器打开 `edge://extensions/` 或 `chrome://extensions/`，开启开发人员模式。
+3. 点击「加载解压缩的扩展」，选择本仓库的 `extension/douyin-assistant` 文件夹。
+4. 自己打开 `https://www.douyin.com/chat` 并进入私信会话；页面右侧会自动显示助手面板。
+5. 生成候选后点击「填入输入框」，检查内容后自行按回车发送。
+
+扩展的安装、隐私边界与排障见 [extension/douyin-assistant/README.md](extension/douyin-assistant/README.md)。
+
 ### 配置 WeFlow CLI
 
 请先按 WeFlow CLI 文档完成它自己的初始化（通常包含 `weflow-cli setup`、`init`、`dbkey --scan --save` 等步骤；具体以该工具说明为准）。WeChat Wingman 会寻找：
@@ -108,6 +124,7 @@ powershell -ExecutionPolicy Bypass -File .\uninstall-autostart.ps1
 - 日志只记录运行状态、会话标题和错误信息，不记录聊天正文（除非你主动在排查时提供）。
 - 只有白名单会话在你手动生成建议，或当前会话收到对方新消息触发自动生成时，才会发送上下文到所配置的模型服务；发送内容还包括本机当前日期、星期、时间、UTC 偏移，以及开启时的对方所在地/备用城市天气。请阅读对应服务商隐私政策。自动生成只在微信和悬浮窗当前都指向同一白名单会话、且最后一条是对方消息时触发，不会为后台会话调用模型。
 - **自动回复**：按会话保存在 `config.json` 的 `auto_reply_permissions`，默认关闭；只对白名单会话、你手动开启自动回复且生成建议开启时生效，并需要微信当前会话与悬浮窗一致、微信处于前台、输入框为空。发送由 Windows UI Automation 完成：写入候选、把焦点移到当前输入框并按一次回车；不切换会话、不激活窗口、不点击、不移动鼠标，也不会向其他窗口发送按键；候选会先写入输入框，发送后仍会检查输入框是否清空。
+- **抖音网页版私信扩展**：扩展只在你打开的抖音私信页读取**当前会话**可见的消息文本，并通过本机回环地址 `http://127.0.0.1:18765` 交给 WeChat Wingman；本机桥要求请求带 `X-Wingman-Client: douyin-extension`，只监听 `127.0.0.1`，不接受其他来源。扩展不读取 Cookie、登录凭证、其他会话或其他网站，不保存数据；生成候选后需要你点击「填入输入框」并自行按回车发送。扩展请求会使用你当前配置的模型服务，聊天上下文发送行为遵循本说明中的模型隐私边界。
 - 关系分、好感度提示、回复速度推断都是基于规则的参考信号，不是对真实心理的判定。
 
 完整说明见 [docs/PRIVACY.md](docs/PRIVACY.md)。
@@ -128,6 +145,8 @@ powershell -ExecutionPolicy Bypass -File .\uninstall-autostart.ps1
 **消息会自动发出去吗？** 默认不会。你可以在某个白名单会话的聊天页开启「自动回复」，开启后应用会在微信当前仍打开该会话、微信处于前台、输入框为空、生成建议开启且悬浮窗也显示同一会话时，通过 UI Automation 写入候选、聚焦输入框并按一次回车发送该次自动生成建议中排序第一的候选；其他情况仍需要你复制，或点击「填入」写进当前微信输入框后手动发送。切换会话、微信不在前台、输入框已有草稿、微信标题不一致或权限关闭时会拒绝发送。
 
 **界面会遮挡微信或抢焦点吗？** 悬浮窗可以置顶、调整大小或关闭；它不会移动鼠标、切换会话或主动激活微信。「填入」通过 UI Automation 写入当前会话输入框；若微信当前不是悬浮窗选中的会话，会拒绝填入并提示，避免串会话。开启自动回复时也会先校验微信当前会话标题、微信是否在前台与输入框为空；只有微信本来就是当前前台窗口时，才会聚焦输入框并按一次回车，悬浮窗自己不会把微信拉到前台。安装时可选的自启动只会启动应用本身。
+
+**抖音扩展面板不出现 / 提示无法连接本机助手？** 确认 WeChat Wingman 正在运行、扩展已启用、地址是 `https://www.douyin.com/chat` 下的具体私信会话，并检查 `http://127.0.0.1:18765/health` 是否返回 `"ok":true`；详见 [extension/douyin-assistant/README.md](extension/douyin-assistant/README.md) 与 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)。
 
 **WeFlow 提示 `READ_FAILED` / 密钥错误？** 先查看 `weflow-cli check`，并在微信升级后重新扫描密钥；本应用不会自动执行扫描或修改微信数据。
 
@@ -151,6 +170,7 @@ powershell -ExecutionPolicy Bypass -File .\uninstall-autostart.ps1
 app/            只读 WeFlow 适配、当前会话跟随、悬浮窗、设置、文本对齐、手动填入输入框
 core/           提示词、模型调用、关系信号、关键信息提取、自我蒸馏
 docs/           架构、隐私和排障文档
+extension/      可选浏览器扩展（抖音网页版私信；只填入输入框，不自动发送）
 tools/          图标与模型接线示例
 main.py         应用入口与控制器（WeFlow 只读；手动填入不发送；按会话手动开启自动回复后受保护发送）
 install.ps1     安装 Python 依赖
@@ -169,6 +189,7 @@ install-autostart.ps1      注册登录自启动
 - **方法与技能参考**：[goutoujunshi](https://github.com/shengjidaguai-china/goutoujunshi)、[goutoujunshi-chat](https://github.com/shengjidaguai-china/goutoujunshi-chat)、[ChatLab](https://github.com/ChatLab/ChatLab)、[relationship-candlestick-lab](https://github.com/ZhenyuanPAN822/relationship-candlestick-lab)
 - **数据与运行依赖**：[weflow-cli](https://github.com/zhuobichen/weflow-cli)、[WeFlow](https://github.com/hicccc77/WeFlow)
 - **输入框/自动回复依赖**：[uiautomation](https://github.com/yinkaisheng/Python-UIAutomation-for-Windows)（Windows UI Automation 封装；点「填入」时只写入输入框；按会话手动开启自动回复且条件满足时写入候选、聚焦输入框并发送回车）
+- **抖音网页版私信调研**：[douyin-ai-bot](https://github.com/hty666-blip/douyin-ai-bot)（MIT；调研抖音网页版私信 DOM、消息项/输入框选择器与人工确认边界；本扩展未拷贝其代码）
 - **早期调研（未直接集成）**：[WeChat-ClaudeCode-MCP](https://github.com/SsssssSynqa/WeChat-ClaudeCode-MCP)、[wxauto](https://github.com/cluic/wxauto)
 
 > 说明：`LACERBA/local-ai-chat` 是历史署名上游，目前公开访问返回 404；其可公开访问的 Jev Windows 分支见上方 `LACERBA/jev-chat-windows-hzh-20260928`。

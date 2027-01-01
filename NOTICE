@@ -39,6 +39,7 @@ https://github.com/jev-chat/jev-chat-windows
 - WeChat-ClaudeCode-MCP：https://github.com/SsssssSynqa/WeChat-ClaudeCode-MCP （早期只读接口调研，未直接集成代码）
 - wxauto：https://github.com/cluic/wxauto （早期 Windows 自动化方案调研；因需要窗口/输入自动化而未采用）
 - wttr.in：https://wttr.in/ （对方所在地天气与当天预报的公开数据服务；仅在用户开启天气感知时发送城市名，来源为对方消息/朋友圈/关键信息识别到的城市或用户填写的备用城市，不发送聊天内容）
+- douyin-ai-bot：https://github.com/hty666-blip/douyin-ai-bot （MIT；抖音网页版私信 DOM 与交互边界调研，本项目可选的浏览器扩展未拷贝其代码）
 
 完整清单与用途见仓库根目录的 `REFERENCES.md`。
 
