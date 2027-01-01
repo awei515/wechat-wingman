@@ -407,7 +407,9 @@
     for (const selector of CONVERSATION_TITLE_SELECTORS) {
       const node = item.querySelector(selector);
       if (!node) continue;
-      const name = personName(node.innerText || node.textContent);
+      // 标题节点里可能同时包含未读数与时间（如“张熙\n54\n14:02”），只取第一行。
+      const firstLine = String(node.innerText || node.textContent || "").split(/\n+/)[0] || "";
+      const name = personName(firstLine);
       if (name) return name;
     }
     const lines = String(item.innerText || "")
@@ -462,7 +464,7 @@
       if (!(node instanceof Element)) continue;
       if (node.getAttribute("aria-selected") === "true" || node.getAttribute("aria-current") === "true") return true;
       const cls = String(node.className || "");
-      if (/active|selected|current|checked|isActive/i.test(cls) && !/interactive/i.test(cls)) return true;
+      if (/active|selected|current|checked|curConversation|isActive/i.test(cls) && !/interactive/i.test(cls)) return true;
     }
     return false;
   }
@@ -790,11 +792,6 @@
     const target = semantic && usableButton(semantic) ? semantic : node;
     if (typeof target.click === "function") {
       target.click();
-      return true;
-    }
-    const parent = target.closest && target.closest("div, span, a, button, [role='button']");
-    if (parent && typeof parent.click === "function" && usableButton(parent)) {
-      parent.click();
       return true;
     }
     if (typeof target.dispatchEvent !== "function") return false;

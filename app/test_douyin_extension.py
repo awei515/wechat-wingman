@@ -192,6 +192,8 @@ class DouyinExtensionAssetTests(unittest.TestCase):
         self.assertIn("chrome.storage.local", content)
         self.assertIn("messageMsgInputpublishBtn", content)
         self.assertIn("clickControl", content)
+        self.assertIn("curConversation", content)
+        self.assertIn("split(/\\n+/)[0]", content)
         self.assertNotIn("button.click();", content)
         self.assertIn("data-act=\"autosend\"", content)
         self.assertIn("data-act=\"autoreply\"", content)
