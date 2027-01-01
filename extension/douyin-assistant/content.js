@@ -7,9 +7,30 @@
   const MAX_HISTORY_MESSAGES = 120;
   const MAX_HISTORY_STEPS = 30;
   const HISTORY_WAIT_MS = 450;
+  const CONVERSATION_ITEM_SELECTORS = [
+    '[data-e2e="conversation-item"]',
+    '[class*="conversationConversationItemwrapper"]',
+    '[class*="ConversationItemwrapper"]',
+    '[class*="conversationItem"]'
+  ];
+  const CONVERSATION_TITLE_SELECTORS = [
+    '[data-e2e="conversation-title"]',
+    '[class*="conversationConversationItemtitle"]',
+    '[class*="ConversationItemtitle"]',
+    '[class*="conversationTitle"]'
+  ];
+  const CONVERSATION_DESC_SELECTORS = [
+    '[class*="ConversationItemDesc"]',
+    '[class*="conversationDesc"]'
+  ];
+  const UNREAD_SELECTORS = [
+    '[class*="Badge"]',
+    '[class*="RedPoint"]',
+    '[class*="Dot"]'
+  ];
 
   function emptyPrefs() {
-    return { autoSend: Object.create(null), autoReply: Object.create(null) };
+    return { autoSend: Object.create(null), autoReply: Object.create(null), autoReplyAll: false };
   }
 
   let host = null;
@@ -26,6 +47,8 @@
   let prefs = emptyPrefs();
   let autoReplySeen = "";
   let autoReplyBaselinePending = false;
+  let globalConversationState = null;
+  let globalHandling = false;
 
   function isChatPage() {
     return CHAT_PAGE.test(location.pathname);
@@ -69,6 +92,14 @@
       .trim();
   }
 
+  function personName(value) {
+    return cleanText(value).replace(/\s*🔥\s*\d{0,3}\s*$/u, "").trim();
+  }
+
+  function samePersonName(left, right) {
+    return Boolean(left && right && personName(left) === personName(right));
+  }
+
   function sanitizePrefs(raw) {
     const result = emptyPrefs();
     if (!raw || typeof raw !== "object") return result;
@@ -80,6 +111,7 @@
         if (cleaned && value === true) result[key][cleaned] = true;
       }
     }
+    result.autoReplyAll = raw.autoReplyAll === true;
     return result;
   }
 
@@ -90,6 +122,7 @@
         if (chrome.runtime.lastError) return;
         prefs = sanitizePrefs(data && data.wingmanDouyinPrefs);
         autoReplySeen = JSON.stringify(messages);
+        globalConversationState = null;
         updateAutoUi();
       });
     } catch (error) {
@@ -118,6 +151,7 @@
     let title = cleanText(document.title)
       .replace(/\s*[-|–—]\s*(?:抖音|Douyin).*$/i, "")
       .trim();
+    title = personName(title);
     if (plausibleContact(title)) return title;
     const selectors = [
       '[data-e2e="chat-title"]',
@@ -136,7 +170,7 @@
       for (const el of Array.from(document.querySelectorAll(selector))) {
         if (!(el instanceof HTMLElement)) continue;
         if (!el.getClientRects().length) continue;
-        const name = cleanText(el.innerText || el.textContent);
+        const name = personName(el.innerText || el.textContent);
         if (plausibleContact(name)) return name;
       }
     }
@@ -221,25 +255,34 @@
   }
 
   function isAutoReplyOn() {
-    return Boolean(contact && prefs.autoReply[contact]);
+    return Boolean(prefs.autoReplyAll === true || (contact && prefs.autoReply[contact]));
   }
 
   function updateAutoUi() {
     if (!root) return;
     const send = root.querySelector('[data-act="autosend"]');
     const reply = root.querySelector('[data-act="autoreply"]');
+    const all = root.querySelector('[data-act="autoreplyall"]');
     const disabled = !contact;
+    const global = prefs.autoReplyAll === true;
     if (send) {
       send.disabled = disabled;
       send.checked = !disabled && isAutoSendOn();
       send.title = disabled ? "未识别到当前会话备注" : "开启后，生成或填入时会自动发送第 1 条候选";
     }
     if (reply) {
-      reply.disabled = disabled;
-      reply.checked = !disabled && isAutoReplyOn();
-      reply.title = disabled
-        ? "未识别到当前会话备注"
-        : "开启后，对方发来新消息时自动生成并发送；只处理开启后的新消息";
+      reply.disabled = disabled || global;
+      reply.checked = global || (!disabled && isAutoReplyOn());
+      reply.title = global
+        ? "全局自动回复已开启；关闭下方“自动回复全部私信”后可单独设置当前备注"
+        : disabled
+          ? "未识别到当前会话备注"
+          : "开启后，对方发来新消息时自动生成并发送；只处理开启后的新消息";
+    }
+    if (all) {
+      all.disabled = false;
+      all.checked = global;
+      all.title = "开启后，任何私信会话收到新消息都会自动切换并自动回复；只处理开启后的新消息，需要保持私信页为可见标签";
     }
   }
 
@@ -307,6 +350,159 @@
       }
     }
     return current.slice(-MAX_HISTORY_MESSAGES);
+  }
+
+  function isConversationMetaLine(line) {
+    return /^\d{1,3}\+?$/.test(line)
+      || /^\d{1,2}:\d{2}$/.test(line)
+      || /^(昨天|刚刚|\d+分钟前|\d+小时前|\d+月\d+日|\d+天前)$/.test(line)
+      || /^🔥\s*\d*$/.test(line);
+  }
+
+  function conversationItems() {
+    let items = [];
+    for (const selector of CONVERSATION_ITEM_SELECTORS) {
+      items = Array.from(document.querySelectorAll(selector));
+      if (items.length) break;
+    }
+    if (!items.length) {
+      const scope = document.querySelector('[data-e2e="im-dialog"]')
+        || document.querySelector('[class*="conversationConversationList"]')
+        || document.querySelector('[class*="conversationList"]');
+      if (scope) {
+        const keywords = ["分钟前", "小时前", "昨天", "刚刚", "天前"];
+        items = Array.from(scope.querySelectorAll("div")).filter((node) => {
+          if (!(node instanceof HTMLElement)) return false;
+          const rect = node.getBoundingClientRect();
+          if (rect.width < 250 || rect.width > 450 || rect.height < 50 || rect.height > 120) return false;
+          const text = node.innerText || "";
+          if (!keywords.some((word) => text.includes(word))) return false;
+          return !/@[^\s·]{1,20}\s*·/.test(text) && !/#[^\s#]{1,20}/.test(text);
+        });
+      }
+    }
+    const seen = new Set();
+    const visible = [];
+    for (const node of items) {
+      if (!(node instanceof HTMLElement) || seen.has(node)) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width <= 100 || rect.height <= 20) continue;
+      const style = window.getComputedStyle(node);
+      if (style.visibility === "hidden" || style.display === "none") continue;
+      seen.add(node);
+      visible.push(node);
+    }
+    return visible;
+  }
+
+  function isVisibleNode(node) {
+    if (!(node instanceof HTMLElement)) return false;
+    const rect = node.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const style = window.getComputedStyle(node);
+    return style.visibility !== "hidden" && style.display !== "none";
+  }
+
+  function conversationName(item) {
+    for (const selector of CONVERSATION_TITLE_SELECTORS) {
+      const node = item.querySelector(selector);
+      if (!node) continue;
+      const name = personName(node.innerText || node.textContent);
+      if (name) return name;
+    }
+    const lines = String(item.innerText || "")
+      .split(/\n+/)
+      .map(cleanText)
+      .filter((line) => line && !isConversationMetaLine(line));
+    return lines.length ? personName(lines[0]) : "";
+  }
+
+  function conversationPreview(item) {
+    for (const selector of CONVERSATION_DESC_SELECTORS) {
+      const node = item.querySelector(selector);
+      if (node) return cleanText(node.innerText || node.textContent);
+    }
+    const lines = String(item.innerText || "")
+      .split(/\n+/)
+      .map(cleanText)
+      .filter((line) => line && !isConversationMetaLine(line));
+    return lines.length > 1 ? lines[1] : "";
+  }
+
+  function isReddishColor(color) {
+    const match = String(color || "").match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/);
+    if (!match) return false;
+    const red = Number(match[1]);
+    const green = Number(match[2]);
+    const blue = Number(match[3]);
+    return red >= 140 && red > green * 1.25 && red > blue * 1.25;
+  }
+
+  function conversationUnread(item) {
+    for (const selector of UNREAD_SELECTORS) {
+      for (const node of Array.from(item.querySelectorAll(selector))) {
+        if (!isVisibleNode(node)) continue;
+        const text = cleanText(node.innerText || node.textContent || "");
+        if (text.includes("🔥")) continue;
+        const ownClass = String(node.className || "");
+        const contextClass = `${ownClass} ${String(node.parentElement && node.parentElement.className || "")}`;
+        if (/fire|flame|hot|level/i.test(contextClass)) continue;
+        if (text && !/^\d{1,3}\+?$/.test(text)) continue;
+        if (/RedPoint|Unread/i.test(ownClass)) return true;
+        if (text) return true;
+        if (isReddishColor(window.getComputedStyle(node).backgroundColor)) return true;
+      }
+    }
+    return false;
+  }
+
+  function conversationSelected(item) {
+    const nodes = [item, item.parentElement, item.firstElementChild].filter(Boolean);
+    for (const node of nodes) {
+      if (!(node instanceof Element)) continue;
+      if (node.getAttribute("aria-selected") === "true" || node.getAttribute("aria-current") === "true") return true;
+      const cls = String(node.className || "");
+      if (/active|selected|current|checked|isActive/i.test(cls) && !/interactive/i.test(cls)) return true;
+    }
+    return false;
+  }
+
+  function snapshotConversations() {
+    const seen = new Set();
+    const entries = [];
+    for (const item of conversationItems()) {
+      const name = conversationName(item);
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      entries.push({
+        name,
+        unread: conversationUnread(item),
+        preview: conversationPreview(item),
+        selected: conversationSelected(item),
+        top: item.getBoundingClientRect().top,
+        item
+      });
+    }
+    return entries.sort((left, right) => left.top - right.top);
+  }
+
+  function buildGlobalState(snapshot) {
+    const state = new Map();
+    for (const entry of snapshot) state.set(entry.name, { unread: entry.unread, preview: entry.preview });
+    return state;
+  }
+
+  function hasActiveDraft() {
+    const editor = findEditor();
+    if (editor && editorText(editor)) return true;
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
+      return Boolean(String(active.value || "").trim());
+    }
+    if (active instanceof HTMLElement && active.isContentEditable) {
+      return Boolean(cleanText(active.innerText || active.textContent || ""));
+    }
+    return false;
   }
 
   function findScrollContainer() {
@@ -799,6 +995,27 @@
         "info"
       );
     });
+    root.querySelector('[data-act="autoreplyall"]').addEventListener("change", (event) => {
+      prefs.autoReplyAll = event.target.checked === true;
+      if (prefs.autoReplyAll) {
+        const snapshot = snapshotConversations();
+        globalConversationState = buildGlobalState(snapshot);
+        autoReplySeen = JSON.stringify(messages);
+        autoReplyBaselinePending = false;
+        const unread = snapshot.filter((entry) => entry.unread).length;
+        savePrefs();
+        updateAutoUi();
+        setStatus(
+          `已开启全局自动回复：已记录 ${snapshot.length} 个会话（其中 ${unread} 个显示未读）为基线；之后有新消息会自动切换并回复，需保持私信页为可见标签。`,
+          "info"
+        );
+      } else {
+        globalConversationState = null;
+        savePrefs();
+        updateAutoUi();
+        setStatus("已关闭全局自动回复；当前备注的自动回复开关仍然有效。", "info");
+      }
+    });
   }
 
   function ensureHost() {
@@ -961,7 +1178,7 @@
           <button data-act="collapse" title="收起">—</button>
         </div>
         <div class="body">
-          <div class="hint">读取当前私信会话；生成时会自动向上翻历史消息（最多保留 120 条），并按相同备注共享微信/抖音的记忆。自动开关默认关闭，只对当前备注生效；输入框有草稿时不会发送。</div>
+          <div class="hint">读取当前私信会话；生成时会自动向上翻历史消息（最多保留 120 条），并按相同备注共享微信/抖音的记忆。自动开关默认关闭；当前备注的开关只对当前会话生效。全局自动回复会自动切换会话，需要保持私信页为可见标签；输入框有草稿时不会发送。</div>
           <div class="hint" data-role="peer"></div>
           <div class="messages" data-role="messages"></div>
           <div class="row">
@@ -981,7 +1198,10 @@
             <label title="开启后，生成或点填入时自动发送第 1 条候选"><input type="checkbox" data-act="autosend" data-role="autosend"> 自动发送</label>
             <label title="开启后，对方发来新消息时自动生成并发送；只处理开启后的新消息"><input type="checkbox" data-act="autoreply" data-role="autoreply"> 自动回复</label>
           </div>
-          <div class="foot">候选由本机微信小助手生成。插件只读取当前页面上的对话；自动发送和自动回复只在输入框为空时生效，翻历史只滚动当前会话消息区，不会切换会话。</div>
+          <div class="row auto-row">
+            <label title="开启后，任何私信会话收到新消息都会自动切换并自动回复；只处理开启后的新消息，需要保持私信页为可见标签"><input type="checkbox" data-act="autoreplyall" data-role="autoreplyall"> 自动回复全部私信（自动切换）</label>
+          </div>
+          <div class="foot">候选由本机微信小助手生成。插件只读取当前页面上的对话；自动发送和自动回复只在输入框为空时生效，翻历史只滚动当前会话消息区。当前备注的自动开关不会切换会话；只有“自动回复全部私信”开启时才会自动切换会话。</div>
         </div>
       </div>
       <div class="bubble" hidden><button data-act="expand" title="展开抖音私信助手">助手</button></div>
@@ -1009,8 +1229,139 @@
     wasOnChat = onChat;
   }
 
+  function fireConversationClick(element) {
+    if (!(element instanceof Element)) return;
+    const options = { bubbles: true, cancelable: true, view: window };
+    for (const [type, eventType] of [
+      ["pointerdown", "PointerEvent"],
+      ["mousedown", "MouseEvent"],
+      ["pointerup", "PointerEvent"],
+      ["mouseup", "MouseEvent"],
+      ["click", "MouseEvent"]
+    ]) {
+      try {
+        const Constructor = window[eventType] || MouseEvent;
+        element.dispatchEvent(new Constructor(type, options));
+      } catch (error) {
+        // 某些事件类型在当前浏览器不可用，继续尝试其余事件。
+      }
+    }
+    try {
+      element.click();
+    } catch (error) {
+      // 忽略单个节点的点击异常。
+    }
+  }
+
+  async function waitForTargetConversation(name, timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      refreshMessages();
+      if (samePersonName(contact, name)) {
+        for (let i = 0; i < 8; i++) {
+          refreshMessages();
+          if (messages.length) return true;
+          await sleep(200);
+        }
+        return true;
+      }
+      await sleep(200);
+    }
+    return false;
+  }
+
+  async function switchToConversation(name) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const target = snapshotConversations().find((entry) => entry.name === name);
+      if (!target) return false;
+      const item = target.item;
+      fireConversationClick(item);
+      if (await waitForTargetConversation(name, 1200)) return true;
+      const desc = item.querySelector(CONVERSATION_DESC_SELECTORS.join(","));
+      if (desc) {
+        fireConversationClick(desc);
+        if (await waitForTargetConversation(name, 1000)) return true;
+      }
+      const row = item.querySelector('[class*="rowArea2"]');
+      if (row) {
+        fireConversationClick(row);
+        if (await waitForTargetConversation(name, 1000)) return true;
+      }
+      if (item.parentElement) {
+        fireConversationClick(item.parentElement);
+        if (await waitForTargetConversation(name, 800)) return true;
+      }
+      await sleep(300);
+    }
+    return false;
+  }
+
+  async function maybeGlobalAutoReply() {
+    if (!prefs.autoReplyAll || busy || globalHandling || !isChatPage()) return;
+    if (document.visibilityState !== "visible") return;
+    const snapshot = snapshotConversations();
+    if (!snapshot.length) return;
+    if (!globalConversationState) {
+      globalConversationState = buildGlobalState(snapshot);
+      return;
+    }
+    const candidates = [];
+    for (const entry of snapshot) {
+      if (entry.selected) continue;
+      const previous = globalConversationState.get(entry.name);
+      if (!previous) {
+        if (entry.unread) candidates.push(entry);
+        continue;
+      }
+      if ((entry.unread && !previous.unread)
+        || (previous.preview && entry.preview && entry.preview !== previous.preview)) {
+        candidates.push(entry);
+      }
+    }
+    if (!candidates.length) {
+      for (const entry of snapshot) globalConversationState.set(entry.name, { unread: entry.unread, preview: entry.preview });
+      return;
+    }
+    if (hasActiveDraft()) return;
+    const target = candidates[0];
+    for (const entry of snapshot) globalConversationState.set(entry.name, { unread: entry.unread, preview: entry.preview });
+    globalHandling = true;
+    setBusy(true);
+    try {
+      setStatus(`检测到「${target.name}」有新私信，正在自动切换…`, "info");
+      const switched = await switchToConversation(target.name);
+      if (!switched) {
+        setStatus(`自动切换到「${target.name}」失败，未自动回复；消息仍保留在列表中。`, "warn");
+        return;
+      }
+      if (!prefs.autoReplyAll) {
+        setStatus("全局自动回复已关闭，已停止本次自动处理。", "info");
+        return;
+      }
+      const last = messages[messages.length - 1];
+      if (!last || last.from !== "her") {
+        setStatus(`已切换到「${target.name}」，但最后一条不是对方发来的消息，未自动回复。`, "warn");
+        return;
+      }
+      autoReplySeen = JSON.stringify(messages);
+      setStatus(`检测到「${target.name}」有新私信，正在自动回复…`, "info");
+      setBusy(false);
+      await generate("reply", { automatic: true });
+    } catch (error) {
+      setStatus(`自动处理私信失败：${String(error && error.message || error)}`, "error");
+    } finally {
+      globalHandling = false;
+      setBusy(false);
+      if (prefs.autoReplyAll && globalConversationState) {
+        for (const entry of snapshotConversations()) {
+          globalConversationState.set(entry.name, { unread: entry.unread, preview: entry.preview });
+        }
+      }
+    }
+  }
+
   function maybeAutoReply() {
-    if (busy || !contact || !isAutoReplyOn() || !messages.length) return;
+    if (busy || globalHandling || !contact || !isAutoReplyOn() || !messages.length) return;
     const signature = JSON.stringify(messages);
     const last = messages[messages.length - 1];
     if (!last || last.from !== "her") {
@@ -1042,12 +1393,15 @@
       if (isChatPage()) {
         refreshMessages();
         maybeAutoReply();
+        void maybeGlobalAutoReply();
       }
     }, SLEEP_MS);
     if (chrome && chrome.storage && chrome.storage.onChanged) {
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== "local" || !changes.wingmanDouyinPrefs) return;
+        const wasGlobal = prefs.autoReplyAll === true;
         prefs = sanitizePrefs(changes.wingmanDouyinPrefs.newValue);
+        if (wasGlobal !== (prefs.autoReplyAll === true)) globalConversationState = null;
         autoReplySeen = JSON.stringify(messages);
         updateAutoUi();
       });
@@ -1056,6 +1410,7 @@
       if (document.visibilityState === "visible" && root) {
         refreshMessages();
         autoReplySeen = JSON.stringify(messages);
+        if (prefs.autoReplyAll) globalConversationState = buildGlobalState(snapshotConversations());
       }
     });
     chrome.runtime.onMessage.addListener((message) => {

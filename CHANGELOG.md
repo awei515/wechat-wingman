@@ -9,6 +9,7 @@
 - 抖音扩展新增按相同备注共享微信记忆：扩展读取当前私信会话备注名并在请求中传 `contact`；`settings` 对微信/抖音的 `wechat:*`/`douyin:*` 配置键读写同步，读取时合并两边缺失的关键信息、关系阶段和目标关系（不影响 kakaotalk）；`main.douyin_draft` 使用共享关系/关键信息并按现有规则保守提取；`normalize_chat_title` 忽略零宽字符。
 - 抖音扩展新增自动翻历史：点击「生成候选」或「主动开场」时自动向上滚动当前会话消息区加载历史（最多 30 步、保留最近 120 条），按消息重叠合并去重并在结束后恢复滚动位置；面板新增「翻历史」按钮、显示识别到的联系人备注和已缓存条数；本机桥消息上限提升到 120。扩展版本升至 `0.1.2`。
 - 抖音扩展新增按备注手动开启的「自动发送」「自动回复」：开关保存在浏览器 `chrome.storage.local`（不保存消息文本），默认关闭；自动发送在生成候选/主动开场或点击填入输入框后发送第 1 条；自动回复只处理开启后收到的对方新消息，要求输入框为空、当前私信页是可见标签页，不可见期间收到的消息不会在切回后补发；发送通过点击抖音页面自身的发送按钮完成，不切换会话、不通过回车绕过页面限制；生成期间切换会话会丢弃本次结果；新增 `storage` 权限，扩展版本升至 `0.1.3`。同步更新 README、ARCHITECTURE、PRIVACY、TROUBLESHOOTING、扩展 README 及测试。
+- 抖音扩展新增全局「自动回复全部私信（自动切换）」：默认关闭，保存在 `chrome.storage.local`；开启后记录会话列表与未读/预览快照，只处理开启后出现的新消息；检测到未选中会话有新消息、输入框为空、当前私信页为可见标签页时，自动点击会话并回复第 1 条候选，处理期间停留在该会话；全局开启时当前备注开关只读。扩展版本升至 `0.1.4`。同步更新 README、扩展 README、ARCHITECTURE、PRIVACY、TROUBLESHOOTING 及测试。
 - 新增 `app/local_bridge.py`：在 `127.0.0.1:18765` 提供只接受 `X-Wingman-Client: douyin-extension` 的本机桥（`/health`、`/api/douyin/draft`），限制 CORS 来源、请求体大小与消息条数/长度；`main.py` 增加 `douyin_draft()`，复用当前模型、Jev 判断、时间/天气、关系背景与风格设置。
 - 新增扩展 README、主 README、ARCHITECTURE、PRIVACY、TROUBLESHOOTING、REFERENCES、NOTICE 说明；新增 `app/test_local_bridge.py` 与 `app/test_douyin_extension.py`，覆盖本机桥来源/异常边界、候选过滤和扩展静态行为。
 
