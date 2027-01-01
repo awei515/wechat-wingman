@@ -1324,7 +1324,7 @@
     }
     if (hasActiveDraft()) return;
     const target = candidates[0];
-    for (const entry of snapshot) globalConversationState.set(entry.name, { unread: entry.unread, preview: entry.preview });
+    globalConversationState.set(target.name, { unread: target.unread, preview: target.preview });
     globalHandling = true;
     setBusy(true);
     try {
@@ -1353,9 +1353,8 @@
       globalHandling = false;
       setBusy(false);
       if (prefs.autoReplyAll && globalConversationState) {
-        for (const entry of snapshotConversations()) {
-          globalConversationState.set(entry.name, { unread: entry.unread, preview: entry.preview });
-        }
+        const latest = snapshotConversations().find((entry) => entry.name === target.name);
+        if (latest) globalConversationState.set(target.name, { unread: latest.unread, preview: latest.preview });
       }
     }
   }
