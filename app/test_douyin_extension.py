@@ -191,6 +191,8 @@ class DouyinExtensionAssetTests(unittest.TestCase):
         self.assertIn("wingmanDouyinPrefs", content)
         self.assertIn("chrome.storage.local", content)
         self.assertIn("messageMsgInputpublishBtn", content)
+        self.assertIn("clickControl", content)
+        self.assertNotIn("button.click();", content)
         self.assertIn("data-act=\"autosend\"", content)
         self.assertIn("data-act=\"autoreply\"", content)
         self.assertIn("data-act=\"autoreplyall\"", content)

@@ -784,6 +784,37 @@
     return style.visibility !== "hidden" && style.display !== "none" && style.pointerEvents !== "none";
   }
 
+  function clickControl(node) {
+    if (!node) return false;
+    const semantic = node.closest && node.closest('button, [role="button"]');
+    const target = semantic && usableButton(semantic) ? semantic : node;
+    if (typeof target.click === "function") {
+      target.click();
+      return true;
+    }
+    const parent = target.closest && target.closest("div, span, a, button, [role='button']");
+    if (parent && typeof parent.click === "function" && usableButton(parent)) {
+      parent.click();
+      return true;
+    }
+    if (typeof target.dispatchEvent !== "function") return false;
+    const init = { bubbles: true, cancelable: true, view: window, button: 0 };
+    try {
+      if (typeof PointerEvent === "function") {
+        target.dispatchEvent(new PointerEvent("pointerdown", { ...init, pointerId: 1, pointerType: "mouse", isPrimary: true }));
+      }
+      target.dispatchEvent(new MouseEvent("mousedown", init));
+      if (typeof PointerEvent === "function") {
+        target.dispatchEvent(new PointerEvent("pointerup", { ...init, pointerId: 1, pointerType: "mouse", isPrimary: true }));
+      }
+      target.dispatchEvent(new MouseEvent("mouseup", init));
+      target.dispatchEvent(new MouseEvent("click", init));
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
   function findSendButton(editor) {
     const selectors = [
       ".messageMsgInputpublishRedBtn",
@@ -857,7 +888,10 @@
       setStatus(`${prefix}找不到发送按钮，未自动发送；请手动发送。`, "warn");
       return false;
     }
-    button.click();
+    if (!clickControl(button)) {
+      setStatus(`${prefix}发送按钮无法点击，未自动发送；请手动发送。`, "warn");
+      return false;
+    }
     let cleared = false;
     for (let i = 0; i < 20; i++) {
       await sleep(150);
