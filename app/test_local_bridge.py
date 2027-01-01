@@ -12,10 +12,12 @@ from app import local_bridge
 class LocalBridgeTests(unittest.TestCase):
     def setUp(self):
         self.received = None
+        self.mode = None
         self.fail_callback = False
 
-        def callback(messages):
+        def callback(messages, mode="reply"):
             self.received = messages
+            self.mode = mode
             if self.fail_callback:
                 raise RuntimeError("boom")
             return {
@@ -49,11 +51,14 @@ class LocalBridgeTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def post_messages(self, messages, headers=None):
+    def post_messages(self, messages, headers=None, mode=None):
         request_headers = {"X-Wingman-Client": "douyin-extension"}
         if headers:
             request_headers.update(headers)
-        return self.request("POST", "/api/douyin/draft", {"messages": messages}, request_headers)
+        payload = {"messages": messages}
+        if mode is not None:
+            payload["mode"] = mode
+        return self.request("POST", "/api/douyin/draft", payload, request_headers)
 
     def test_health(self):
         status, payload, _ = self.request("GET", "/health")
@@ -97,6 +102,21 @@ class LocalBridgeTests(unittest.TestCase):
         self.assertEqual(payload["warnings"], ["仅参考"])
         self.assertNotIn("private_extra", payload)
         self.assertEqual(self.received, [("her", "在吗"), ("me", "在")])
+        self.assertEqual(self.mode, "reply")
+
+    def test_opener_mode_allows_empty_history_and_passes_mode(self):
+        status, payload, _ = self.post_messages([], mode="opener")
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(self.mode, "opener")
+        self.assertEqual(self.received, [])
+
+    def test_rejects_unknown_mode(self):
+        status, payload, _ = self.post_messages(
+            [{"from": "her", "text": "hi"}], mode="other")
+        self.assertEqual(status, 400)
+        self.assertEqual(payload, {"ok": False, "error": "invalid_mode"})
+        self.assertIsNone(self.received)
 
     def test_rejects_empty_or_invalid_messages(self):
         status, payload, _ = self.post_messages([])

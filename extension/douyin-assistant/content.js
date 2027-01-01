@@ -67,7 +67,7 @@
     if (!messages.length) {
       const empty = document.createElement("div");
       empty.className = "empty";
-      empty.textContent = "还没有读到当前会话消息。请先打开一个私信会话。";
+      empty.textContent = "还没有读到当前会话消息。可以点“主动开场”生成开场白；回复需先打开有消息的会话。";
       box.appendChild(empty);
       return;
     }
@@ -101,7 +101,7 @@
   function setBusy(value) {
     busy = value;
     if (!root) return;
-    root.querySelectorAll('[data-act="draft"], [data-act="refresh"]').forEach((button) => {
+    root.querySelectorAll('[data-act="draft"], [data-act="opener"], [data-act="refresh"]').forEach((button) => {
       button.disabled = value;
     });
   }
@@ -145,30 +145,35 @@
     });
   }
 
-  async function generate() {
+  async function generate(mode = "reply") {
     if (busy) return;
+    const isOpener = mode === "opener";
     refreshMessages();
-    if (!messages.length) {
+    if (!isOpener && !messages.length) {
       setStatus("没有读到当前会话消息，请先打开一个私信会话。", "warn");
       return;
     }
     setBusy(true);
-    setStatus("正在调用本机微信小助手生成候选…", "info");
+    setStatus(isOpener ? "正在生成主动开场建议…" : "正在调用本机微信小助手生成候选…", "info");
     try {
       const response = await sendMessage({
-        type: "wingman.draft",
+        type: isOpener ? "wingman.opener" : "wingman.draft",
         messages: messages.slice(-40)
       });
       if (!response || !response.ok) {
         throw new Error((response && response.error) || "生成失败");
       }
       renderCandidates(response.candidates || []);
-      setStatus(
-        response.reply_required === false
-          ? "模型判断这轮可能不需要回复；候选仅供参考。"
-          : "已生成候选。点击一条填入下方文本，再点击“填入输入框”。",
-        "ok"
-      );
+      if (isOpener) {
+        setStatus("已生成主动开场。点击一条填入下方文本，再点击“填入输入框”。", "ok");
+      } else {
+        setStatus(
+          response.reply_required === false
+            ? "模型判断这轮可能不需要回复；候选仅供参考。"
+            : "已生成候选。点击一条填入下方文本，再点击“填入输入框”。",
+          "ok"
+        );
+      }
     } catch (error) {
       setStatus((error && error.message) || "生成失败，请稍后重试。", "err");
     } finally {
@@ -280,7 +285,8 @@
       refreshMessages();
       setStatus(`已刷新，当前读到 ${messages.length} 条消息。`, "info");
     });
-    root.querySelector('[data-act="draft"]').addEventListener("click", generate);
+    root.querySelector('[data-act="draft"]').addEventListener("click", () => generate("reply"));
+    root.querySelector('[data-act="opener"]').addEventListener("click", () => generate("opener"));
     root.querySelector('[data-act="fill"]').addEventListener("click", fillReply);
     root.querySelector('[data-act="copy"]').addEventListener("click", copyReply);
   }
@@ -435,15 +441,16 @@
           <button data-act="collapse" title="收起">—</button>
         </div>
         <div class="body">
-          <div class="hint">读取当前私信会话，调用本机小助手生成回复候选。填入后由你自行按回车发送；不会自动发送或切换会话。</div>
+          <div class="hint">读取当前私信会话，调用本机小助手生成回复候选或主动开场。填入后由你自行按回车发送；不会自动发送或切换会话。</div>
           <div class="messages" data-role="messages"></div>
           <div class="row">
             <button data-act="refresh">刷新消息</button>
+            <button data-act="opener">主动开场</button>
             <button data-act="draft" class="primary">生成候选</button>
           </div>
           <div class="status" data-role="status" data-kind="info"></div>
           <div class="candidates" data-role="candidates"></div>
-          <textarea data-role="reply" placeholder="回复内容，或点击“生成候选”"></textarea>
+          <textarea data-role="reply" placeholder="回复内容或开场白，或点击上方按钮生成"></textarea>
           <div class="row">
             <button data-act="fill" class="primary">填入输入框</button>
             <button data-act="copy">复制</button>

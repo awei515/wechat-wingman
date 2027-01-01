@@ -31,7 +31,7 @@ WeFlow CLI（只读）→ app/worker.py（数据子进程）→ main.py（控制
 - 自动回复：聊天页 `autoReplySwitch` 只修改当前会话的 `auto_reply_permissions`，默认关闭。`maybe_auto_analyze` 以 `automatic=True` 启动分析并记录 `chat["auto_request_rev"]`；`drain` 收到自动结果后调用 `main.maybe_auto_send`，要求结果不是手动触发、生成建议开启、会话在白名单且未忽略、`auto_reply_allowed(title)` 为真、悬浮窗当前会话与标题一致、`reply_required` 非假，才把 `best_index` 对应的候选交给 `app.wechat_input.send_wechat_message`：先校验微信窗口处于前台、当前输入框 `Name` 与标题一致且内容为空，写入候选并回读校验，再通过 `SetFocus()` 聚焦输入框并发送一次 `{Enter}`；成功后确认输入框已清空。任何前置条件不满足都跳过，不切会话、不激活窗口、不点击、不移动鼠标，也不会向其他窗口发送按键；输入框已有草稿或微信不在前台时绝不写入。
   - 长上下文分析通过 `full_history` 调用 WeFlow 完整历史，并用 `app.message_store.align_messages` 对齐去重。
 - **悬浮窗 `app/overlay.py`**：Qt 界面、会话列表、白名单、设置、回复卡片、关系雷达。它不依赖已删除的 capture/fill/ocr 模块；填入委托给 `app.wechat_input`。
-- **可选抖音网页版私信扩展**：`extension/douyin-assistant` 是 Manifest V3 浏览器扩展；只有用户在浏览器打开抖音私信页（`/chat`）时才注入悬浮面板。扩展每 1.5 秒读取当前会话可见 DOM 文本（最多最近 40 条），点击「生成候选」时通过后台 service worker 向本机 `app/local_bridge.py` 发送请求；本机桥校验 `X-Wingman-Client: douyin-extension`、回环地址、CORS 扩展来源、请求大小（512KB）和消息条数/长度后调用 `main.douyin_draft()`。扩展把候选填入当前输入框，但不注册键盘发送逻辑；需要用户自行按回车。扩展不读取 Cookie、其他会话或其他网站，本机桥不保存聊天内容，只记录运行状态与错误。
+- **可选抖音网页版私信扩展**：`extension/douyin-assistant` 是 Manifest V3 浏览器扩展；只有用户在浏览器打开抖音私信页（`/chat`）时才注入悬浮面板。扩展每 1.5 秒读取当前会话可见 DOM 文本（最多最近 40 条），点击「生成候选」或「主动开场」时通过后台 service worker 向本机 `app/local_bridge.py` 发送请求；本机桥校验 `X-Wingman-Client: douyin-extension`、回环地址、CORS 扩展来源、请求大小（512KB）和消息条数/长度后调用 `main.douyin_draft(messages, mode)`。`reply` 走 `analyze()`，`opener` 走 `draft_openers()`，主动开场允许没有历史消息；扩展把候选填入当前输入框，但不注册键盘发送逻辑；需要用户自行按回车。扩展不读取 Cookie、其他会话或其他网站，本机桥不保存聊天内容，只记录运行状态与错误。
 - **模型调用 `core/`**：提示词组装、Jev 判断、候选起草、排序、关系信号和关键信息提取、自我蒸馏。模型密钥优先读取环境变量。`core/time_context.py` 在每次调用时提供本机日期、星期、时间和 UTC 偏移；Jev 的 `chat.current_time` 与通用模型/起草系统提示词都会携带它，不落盘。回复、开场和换话题按设置追加适量或禁用 emoji 的表情规则。
 - **对方所在地天气 `core/weather_context.py`**：`main.weather_for_model()` 在 `analyze_bg` 和 `opener_bg` 中按 `weather_enabled` 读取天气。先用 `infer_weather_location()` 从对方消息（只取 `who=="her"`，需要定位动词线索）、对方朋友圈定位/文本、用户填写的关键信息备注中识别城市；识别不到时才用 `weather_city` 作为备用城市；两者都没有则不查询，不再按本机网络出口自动定位。城市非空时才调用公开 JSON 接口 `https://wttr.in/<城市>?format=j1&lang=zh`，只取当前天气、体感温度、湿度、风速与当天高低温/降水概率。结果按城市在进程内缓存约 30 分钟，失败缓存 5 分钟并返回空字符串；天气文本由 `with_current_time(..., weather=...)` 注入系统提示词，Jev 通用判断通过 `state.chat.weather` 读取，起草和开场也走同一入口。不会发送聊天内容，也不写入配置或日志正文。`full_history` 统一返回内部格式 `(who, sender, text)`，进入模型前再转成 `(who, text, name)`。
 
@@ -41,7 +41,7 @@ WeFlow CLI（只读）→ app/worker.py（数据子进程）→ main.py（控制
 - 每次 CLI 调用带超时；输出按 JSON 解析。任何失败都转为 `WeFlowError`，由 worker 以 `reader` 事件把可读错误发到界面，不静默崩溃。
 - 会话读取失败不会影响其他白名单会话；恢复后发送 `reader` 成功状态。
 - 微信升级导致的 `READ_FAILED` / 密钥错误会提示用户运行 `weflow-cli dbkey --scan --save --time-budget 25` 后重试。应用不自行扫描密钥。
-- 可选扩展通过本机回环 HTTP 桥 `127.0.0.1:18765` 工作：`GET /health` 返回运行状态，`POST /api/douyin/draft` 只接受带 `X-Wingman-Client: douyin-extension` 的 JSON；端口被占用时主程序记录警告但不影响微信功能。扩展只发送当前会话最近消息；本机桥失败时返回脱敏错误，不把模型密钥或微信数据写入扩展。
+- 可选扩展通过本机回环 HTTP 桥 `127.0.0.1:18765` 工作：`GET /health` 返回运行状态，`POST /api/douyin/draft` 只接受带 `X-Wingman-Client: douyin-extension` 的 JSON（`mode` 为 `reply` 或 `opener`，缺省 `reply`）；端口被占用时主程序记录警告但不影响微信功能。扩展只发送当前会话最近消息；本机桥失败时返回脱敏错误，不把模型密钥或微信数据写入扩展。
 
 ## 本地数据
 

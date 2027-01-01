@@ -477,18 +477,46 @@ def check_update_bg():
         update_result.put(r)
 
 
-def douyin_draft(messages):
-    """Generate reply candidates for the browser extension's current chat.
+def douyin_draft(messages, mode="reply"):
+    """Generate reply or proactive-opener candidates for the browser extension.
 
     The extension only sends the visible conversation text; it never supplies
     relationship notes, credentials, or files. Requests are loopback-only.
     """
+    if mode not in ("reply", "opener"):
+        raise ValueError("unsupported mode")
     try:
+        relationship = "尚未设定关系阶段；这是抖音私信会话，请先了解对方。"
+        if mode == "opener":
+            candidates = draft_openers(
+                list(messages),
+                relationship,
+                provider=settings.draft_provider(),
+                model=settings.draft_model() or None,
+                base_url=settings.draft_base_url() or None,
+                timeout=30,
+                keep=max(20, settings.context()),
+                style=settings.style(),
+                thinking=settings.thinking(),
+                signals="",
+                target_relationship="",
+                weather="",
+                emoji=settings.emoji_enabled(),
+            )
+            log_event("douyin.opener.completed",
+                      candidate_count=len(candidates), message_count=len(messages))
+            return {
+                "candidates": candidates,
+                "best_index": 0,
+                "ranking_valid": bool(candidates),
+                "reply_required": True,
+                "warnings": [],
+            }
         judge = settings.general_judge_config()
         analysis_msgs = [(sender, text) for sender, text in messages]
         result = analyze(
             analysis_msgs,
-            "尚未设定关系阶段；这是抖音私信会话，请先了解对方。",
+            relationship,
             context=max(settings.context(), len(analysis_msgs)),
             model=settings.draft_model() or None,
             provider=settings.draft_provider(),
@@ -521,7 +549,8 @@ def douyin_draft(messages):
             "warnings": result.get("warnings") or [],
         }
     except Exception:
-        log_event("douyin.draft_failed", level="error", exc_info=True)
+        log_event("douyin.opener_failed" if mode == "opener" else "douyin.draft_failed",
+                  level="error", exc_info=True)
         raise
 
 

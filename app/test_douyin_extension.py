@@ -84,6 +84,32 @@ class DouyinDraftTests(unittest.TestCase):
             main.douyin_draft(messages)
         self.assertEqual(analyze.call_args.kwargs["context"], 20)
 
+    def test_douyin_opener_uses_openers_and_allows_empty_history(self):
+        with mock.patch.object(
+                main, "draft_openers", return_value=["开场A", "开场B", "开场C"]) as draft_openers, \
+                mock.patch.object(main, "analyze") as analyze, \
+                mock.patch.object(main, "log_event"):
+            result = main.douyin_draft([], mode="opener")
+        analyze.assert_not_called()
+        self.assertEqual(result["candidates"], ["开场A", "开场B", "开场C"])
+        self.assertEqual(result["best_index"], 0)
+        self.assertTrue(result["ranking_valid"])
+        self.assertTrue(result["reply_required"])
+        args, kwargs = draft_openers.call_args
+        self.assertEqual(args[0], [])
+        self.assertIn("尚未设定关系阶段", args[1])
+        self.assertEqual(kwargs["provider"], "draft-provider")
+        self.assertEqual(kwargs["model"], "draft-model")
+        self.assertEqual(kwargs["base_url"], "http://draft")
+        self.assertEqual(kwargs["timeout"], 30)
+        self.assertEqual(kwargs["keep"], 20)
+        self.assertEqual(kwargs["style"], "自然")
+        self.assertFalse(kwargs["thinking"])
+        self.assertEqual(kwargs["signals"], "")
+        self.assertEqual(kwargs["target_relationship"], "")
+        self.assertEqual(kwargs["weather"], "")
+        self.assertTrue(kwargs["emoji"])
+
     def test_douyin_draft_raises_and_logs_on_failure(self):
         with mock.patch.object(main, "analyze", side_effect=RuntimeError("boom")), \
                 mock.patch.object(main, "log_event") as log_event:
@@ -111,9 +137,12 @@ class DouyinExtensionAssetTests(unittest.TestCase):
         self.assertIn("data-slate-editor", content)
         self.assertIn("填入输入框", content)
         self.assertIn("不会自动发送", content)
+        self.assertIn("主动开场", content)
+        self.assertIn("wingman.opener", content)
         self.assertNotIn("KeyboardEvent", content)
         self.assertIn("X-Wingman-Client", background)
         self.assertIn("douyin-extension", background)
+        self.assertIn("wingman.opener", background)
 
 
 if __name__ == "__main__":

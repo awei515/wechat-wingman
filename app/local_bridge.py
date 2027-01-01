@@ -94,13 +94,19 @@ class BridgeHandler(BaseHTTPRequestHandler):
             return
         try:
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
-            messages = _clean_messages(payload)
+            if not isinstance(payload, dict):
+                raise ValueError("invalid payload")
+            mode = payload.get("mode", "reply")
+            if mode not in ("reply", "opener"):
+                self._send_json(400, {"ok": False, "error": "invalid_mode"})
+                return
+            messages = _clean_messages(payload, allow_empty=(mode == "opener"))
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
             self._send_json(400, {"ok": False, "error": "invalid_messages"})
             return
         try:
             with self.server.draft_lock:
-                result = self.server.draft_callback(messages)
+                result = self.server.draft_callback(messages, mode=mode)
         except Exception:
             self._send_json(500, {"ok": False, "error": "draft_failed"})
             return
@@ -117,11 +123,11 @@ class BridgeHandler(BaseHTTPRequestHandler):
         self._send_json(200, {"ok": True, **allowed}, cors_origin=self._extension_origin())
 
 
-def _clean_messages(payload):
+def _clean_messages(payload, allow_empty=False):
     if not isinstance(payload, dict):
         raise ValueError("invalid payload")
     raw = payload.get("messages")
-    if not isinstance(raw, list) or not raw:
+    if not isinstance(raw, list) or (not raw and not allow_empty):
         raise ValueError("messages required")
     cleaned = []
     for item in raw[-MAX_MESSAGES:]:
@@ -135,7 +141,7 @@ def _clean_messages(payload):
         if not text:
             continue
         cleaned.append((sender, text[:MAX_MESSAGE_CHARS]))
-    if not cleaned:
+    if not cleaned and not allow_empty:
         raise ValueError("messages required")
     return cleaned
 

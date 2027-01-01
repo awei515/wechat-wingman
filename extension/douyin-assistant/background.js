@@ -1,6 +1,6 @@
 const BRIDGE_URL = "http://127.0.0.1:18765";
 
-async function draftWithLocalAssistant(messages) {
+async function askLocalAssistant(messages, mode) {
   try {
     const response = await fetch(`${BRIDGE_URL}/api/douyin/draft`, {
       method: "POST",
@@ -8,7 +8,7 @@ async function draftWithLocalAssistant(messages) {
         "Content-Type": "application/json",
         "X-Wingman-Client": "douyin-extension"
       },
-      body: JSON.stringify({ messages })
+      body: JSON.stringify({ messages, mode })
     });
     let data = {};
     try {
@@ -34,9 +34,10 @@ async function draftWithLocalAssistant(messages) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message && message.type === "wingman.draft") {
+  if (message && (message.type === "wingman.draft" || message.type === "wingman.opener")) {
     const messages = Array.isArray(message.messages) ? message.messages : [];
-    draftWithLocalAssistant(messages).then(sendResponse);
+    const mode = message.type === "wingman.opener" ? "opener" : "reply";
+    askLocalAssistant(messages, mode).then(sendResponse);
     return true;
   }
   return false;
